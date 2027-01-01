@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/nx_wp_bg" android:orientation="vertical"
+    android:gravity="center_vertical" android:padding="14dp">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="SCREEN TIME" android:textColor="#D4C4A8" android:textSize="10sp" android:textStyle="bold" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="4dp" android:text="1h 42m"
+        android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" />
+    <ProgressBar style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent" android:layout_height="8dp"
+        android:layout_marginTop="6dp" android:max="100" android:progress="42"
+        android:progressDrawable="@drawable/nx_wp_bar" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="4dp" android:text="Tap for Analytics"
+        android:textColor="#A89F91" android:textSize="10sp" />
+</LinearLayout>

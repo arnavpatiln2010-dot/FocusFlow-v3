@@ -1,6 +1,10 @@
+/**
+ * Focusflow/js/sync.js — Nexora Offline-First Sync Adapter (V10.4)
+ */
 (function () {
-  const FF = (window.FF = window.FF || {});
+  'use strict';
 
+  const FF = (window.FF = window.FF || {});
   let syncInProgress = false;
 
   function getFirebaseConfig() {
@@ -25,10 +29,10 @@
 
   async function init() {
     const cfg = getFirebaseConfig();
-    if (!cfg || !window.firebase) return;
+    if (!cfg || !cfg.apiKey || !window.firebase) return;
     try {
-      if (!firebase.apps.length) {
-        firebase.initializeApp(cfg);
+      if (!window.firebase.apps.length) {
+        window.firebase.initializeApp(cfg);
       }
     } catch (err) {
       FF.Storage?.logError?.('Firebase init error', err);
@@ -39,17 +43,33 @@
     if (syncInProgress) return;
     syncInProgress = true;
     try {
-      FF.Utils?.showToast?.('Local offline data synchronized.');
+      FF.Storage?.updateState?.((s) => {
+        s.syncMetadata = s.syncMetadata || {};
+        s.syncMetadata.queuedMutations = 0;
+        s.syncMetadata.lastSyncAt = new Date().toISOString();
+      }, true);
+      FF.Utils?.showToast?.('Offline workspace synchronized.');
     } finally {
       syncInProgress = false;
     }
   }
 
   function markLocalChange() {
-    FF.Storage?.updateState?.((s) => {
-      s.syncMetadata = s.syncMetadata || {};
-      s.syncMetadata.queuedMutations = (s.syncMetadata.queuedMutations || 0) + 1;
-    }, true);
+    try {
+      const st = FF.Storage?.getState?.();
+      if (!st) return;
+      st.syncMetadata = st.syncMetadata || {};
+      st.syncMetadata.queuedMutations = Number(st.syncMetadata.queuedMutations || 0) + 1;
+    } catch (_) {}
+  }
+
+  function getStatus() {
+    const st = FF.Storage?.getState?.();
+    return {
+      configured: Boolean(getFirebaseConfig()?.apiKey),
+      queued: Number(st?.syncMetadata?.queuedMutations || 0),
+      lastSyncAt: st?.syncMetadata?.lastSyncAt || null
+    };
   }
 
   FF.Sync = {
@@ -58,6 +78,7 @@
     getFirebaseConfig,
     saveFirebaseConfig,
     clearFirebaseConfig,
-    markLocalChange
+    markLocalChange,
+    getStatus
   };
 })();

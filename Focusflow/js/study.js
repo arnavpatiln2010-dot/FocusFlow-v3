@@ -1,676 +1,394 @@
+/**
+ * Focusflow/js/study.js — Nexora V10.19 Deep Focus & Study Cockpit
+ * • Triggers 21-theme cinematic launch sequences on fresh start & Zen launch
+ * • Animates timer gauge emerging forward out of clearing smoke/effects (.nx-timer-emerge)
+ */
 (function () {
+  'use strict';
+
   const FF = (window.FF = window.FF || {});
+  const S = () => FF.Storage;
+  const U = () => FF.Utils;
+  const T = () => window.NexoraThemes;
+  const M = () => FF.Media;
+  const esc = (s) => (U()?.escapeHtml ? U().escapeHtml(s) : String(s ?? ''));
+  const todayStr = () => (U()?.todayStr ? U().todayStr() : new Date().toISOString().slice(0, 10));
 
-  let tickInterval = null;
-  let tickCounter = 0;
+  let tickIv = null;
+  let shouldEmergeNextRender = false;
 
-  function formatMMSS(sec) {
-    const s = Math.max(0, Math.floor(sec));
+  function fmtMMSS(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   }
 
-  function getTodayStudyStats() {
-    const st = FF.Storage.getState(), today = FF.Utils.todayStr(), sessions = st.study?.sessions || [];
-    const totalMins = sessions.filter((s) => s.date === today).reduce((a, b) => a + Number(b.durationMinutes || 0), 0);
-    const targetMins = Number(st.study?.dailyTargetMinutes || 360);
-    let activeDays = 0;
-    for (let i = 0; i < 7; i++) if (sessions.some((s) => s.date === FF.Utils.addDays(today, -i))) activeDays++;
-    return {
-      totalMins,
-      targetMins,
-      remainingMins: Math.max(0, targetMins - totalMins),
-      sessionsCount: sessions.filter((s) => s.date === today).length,
-      consistencyPct: Math.round((activeDays / 7) * 100)
-    };
+  function fmtHrsMins(mins) {
+    const m = Math.max(0, Math.round(Number(mins || 0)));
+    return `${Math.floor(m / 60)}h ${m % 60}m`;
   }
 
-  function syncNativeFocusShield(st) {
-    if (!FF.Native?.isNativeAndroid()) return;
-    const t = st.study.timer, dist = st.study.distraction || {};
-    const focusActive = t.status === 'running' && t.phase === 'study';
-    if (focusActive && (dist.appBlockingEnabled || dist.websiteBlockingEnabled)) {
-      FF.Native.startFocusBlocker(dist).then((r) => {
-        if (r?.error) FF.Utils.showToast(`Focus Shield error: ${r.error}`);
-      });
-    } else {
-      FF.Native.stopFocusBlocker();
-    }
-  }
+  function ensureTimerLoop() {
+    clearInterval(tickIv);
+    tickIv = null;
+    const t = S()?.getState?.()?.study?.timer;
+    if (!t || t.status !== 'running') return;
 
-  function syncTimerOnLoad() {
-    const st = FF.Storage.getState(), timer = st.study.timer;
-    if (timer.status === 'running' && timer.endTimestamp) {
-      const left = Math.ceil((timer.endTimestamp - Date.now()) / 1000);
-      if (left <= 0) completeCurrentPhase();
-      else {
-        FF.Storage.updateState((s) => { s.study.timer.remainingSeconds = left; });
-        startTickLoop();
-        syncNativeFocusShield(FF.Storage.getState());
-      }
-    }
-    FF.App?.renderLiveFocusPill?.();
-  }
-
-  function startTickLoop() {
-    if (tickInterval) clearInterval(tickInterval);
-    tickCounter = 0;
-    tickInterval = setInterval(() => {
-      const st = FF.Storage.getState(), timer = st.study.timer;
-      if (timer.status !== 'running' || !timer.endTimestamp) {
-        clearInterval(tickInterval);
+    tickIv = setInterval(() => {
+      const st = S().getState();
+      const cur = st.study?.timer;
+      if (!cur || cur.status !== 'running') {
+        clearInterval(tickIv);
+        tickIv = null;
         return;
       }
-      const left = Math.ceil((timer.endTimestamp - Date.now()) / 1000);
-      if (left <= 0) completeCurrentPhase();
-      else {
-        tickCounter++;
-        if (tickCounter % 10 === 0) FF.Storage.updateState((s) => { s.study.timer.remainingSeconds = left; });
-        else timer.remainingSeconds = left;
-        const formatted = formatMMSS(left);
-        const d1 = document.getElementById('study-timer-digits');
-        if (d1) d1.textContent = formatted;
-        const d3 = document.getElementById('live-pill-digits');
-        if (d3) d3.textContent = formatted;
+      const rem = cur.endTimestamp
+        ? Math.max(0, Math.ceil((cur.endTimestamp - Date.now()) / 1000))
+        : Math.max(0, (cur.remainingSeconds || 0) - 1);
+
+      if (rem <= 0) {
+        completeCurrentPhase();
+        return;
       }
-    }, 500);
+      S().updateState((s) => { s.study.timer.remainingSeconds = rem; }, true);
+
+      const clockEl = document.getElementById('study-live-clock');
+      if (clockEl) clockEl.textContent = fmtMMSS(rem);
+      const gaugeSlot = document.getElementById('study-gauge-slot');
+      if (gaugeSlot && T()?.renderGauge) {
+        const total = Math.max(60, (cur.phase === 'break' ? st.study.breakDurationMinutes : st.study.studyDurationMinutes) * 60);
+        const meta = T()?.getMeta?.() || {};
+        gaugeSlot.innerHTML = T().renderGauge(Math.min(100, ((total - rem) / total) * 100), {
+          size: 168,
+          centerText: fmtMMSS(rem),
+          subText: cur.phase === 'study' ? (meta.focus || 'DEEP FOCUS') : (meta.rest || 'BREAK')
+        });
+      }
+    }, 1000);
   }
 
-  function startTimer(linkedTaskId = null) {
-    const updated = FF.Storage.updateState((st) => {
-      const t = st.study.timer;
-      if (linkedTaskId) t.linkedTaskId = linkedTaskId;
-      t.justCompletedPhase = null;
-      if (t.status === 'idle') {
-        t.remainingSeconds = (t.phase === 'break' ? st.study.breakDurationMinutes : st.study.studyDurationMinutes) * 60;
-      }
-      t.endTimestamp = Date.now() + t.remainingSeconds * 1000;
-      t.status = 'running';
-    });
-    FF.Utils.haptic?.(10);
-    startTickLoop();
-    syncNativeFocusShield(updated);
+  function completeCurrentPhase() {
+    clearInterval(tickIv);
+    tickIv = null;
+    const st = S().getState();
+    const cur = st.study?.timer;
+    if (!cur) return;
+
+    if (cur.phase === 'study') {
+      const mins = Math.max(1, Number(st.study.studyDurationMinutes || 25));
+      S().updateState((s) => {
+        s.study.sessions = s.study.sessions || [];
+        s.study.sessions.unshift({
+          id: U().uid('sess'),
+          date: todayStr(),
+          durationMinutes: mins,
+          subject: cur.subject || 'Deep Focus',
+          completedAt: Date.now()
+        });
+        s.study.timer.phase = 'break';
+        s.study.timer.status = 'idle';
+        s.study.timer.endTimestamp = null;
+        s.study.timer.remainingSeconds = Math.max(1, Number(s.study.breakDurationMinutes || 5)) * 60;
+      });
+      S().addXP(mins * 2);
+      try {
+        const bp = FF.App?.getBossProgress?.();
+        const stNow = S().getState();
+        const todayMins = (stNow.study?.sessions || []).filter((x) => x.date === todayStr()).reduce((a, x) => a + Number(x.durationMinutes || 0), 0);
+        if (bp?.defeated) FF.Engines?.celebrate?.('boss');
+        else if (todayMins >= (stNow.study?.dailyTargetMinutes || 360)) FF.Engines?.celebrate?.('target');
+      } catch (_) {}
+      T()?.playThemeSfx?.('check');
+      U().haptic?.(20);
+      U().showToast(`Session logged (+${mins}m)`);
+    } else {
+      S().updateState((s) => {
+        s.study.timer.phase = 'study';
+        s.study.timer.status = 'idle';
+        s.study.timer.endTimestamp = null;
+        s.study.timer.remainingSeconds = Math.max(1, Number(s.study.studyDurationMinutes || 25)) * 60;
+      });
+      U().showToast('Break complete — ready to focus');
+    }
     FF.App?.renderLiveFocusPill?.();
     render();
   }
 
-  function startFromTask(task) {
-    startTimer(task.id);
-    FF.Utils.showToast(`Focus started: ${task.title}`);
+  function startTimer(opts = {}) {
+    S().updateState((s) => {
+      const cur = s.study.timer;
+      if (cur.status === 'running') return;
+      const baseSec = cur.remainingSeconds > 0
+        ? cur.remainingSeconds
+        : Math.max(1, (cur.phase === 'break' ? s.study.breakDurationMinutes : s.study.studyDurationMinutes) || 25) * 60;
+      cur.remainingSeconds = baseSec;
+      cur.status = 'running';
+      cur.endTimestamp = Date.now() + baseSec * 1000;
+    });
+    if (opts.emerge) shouldEmergeNextRender = true;
+    else T()?.playThemeSfx?.('tap');
+    ensureTimerLoop();
+    FF.App?.renderLiveFocusPill?.();
+    render();
   }
 
   function pauseTimer() {
-    const updated = FF.Storage.updateState((st) => {
-      const t = st.study.timer;
-      if (t.status === 'running' && t.endTimestamp) {
-        t.remainingSeconds = Math.max(1, Math.ceil((t.endTimestamp - Date.now()) / 1000));
-      }
-      t.status = 'paused';
-      t.endTimestamp = null;
+    clearInterval(tickIv);
+    tickIv = null;
+    S().updateState((s) => {
+      const cur = s.study.timer;
+      if (cur.status !== 'running') return;
+      const rem = cur.endTimestamp ? Math.max(0, Math.ceil((cur.endTimestamp - Date.now()) / 1000)) : cur.remainingSeconds;
+      cur.remainingSeconds = rem;
+      cur.status = 'paused';
+      cur.endTimestamp = null;
     });
-    FF.Utils.haptic?.(8);
-    if (tickInterval) clearInterval(tickInterval);
-    syncNativeFocusShield(updated);
+    T()?.playThemeSfx?.('tap');
     FF.App?.renderLiveFocusPill?.();
     render();
   }
 
   function resetTimer() {
-    if (tickInterval) clearInterval(tickInterval);
-    const updated = FF.Storage.updateState((st) => {
-      st.study.timer = {
-        status: 'idle',
-        phase: 'study',
-        remainingSeconds: st.study.studyDurationMinutes * 60,
-        endTimestamp: null,
-        linkedTaskId: null,
-        justCompletedPhase: null
-      };
+    clearInterval(tickIv);
+    tickIv = null;
+    S().updateState((s) => {
+      s.study.timer.phase = 'study';
+      s.study.timer.status = 'idle';
+      s.study.timer.endTimestamp = null;
+      s.study.timer.remainingSeconds = Math.max(1, Number(s.study.studyDurationMinutes || 25)) * 60;
     });
-    syncNativeFocusShield(updated);
     FF.App?.renderLiveFocusPill?.();
     render();
   }
 
-  function completeCurrentPhase() {
-    if (tickInterval) clearInterval(tickInterval);
-    const today = FF.Utils.todayStr();
-    let completedPhase = 'study', autoNext = false;
-    const updated = FF.Storage.updateState((st) => {
-      const t = st.study.timer;
-      if (t.status === 'idle') return;
-      completedPhase = t.phase;
-      autoNext = Boolean(st.study.autoStartNext);
-      if (completedPhase === 'study') {
-        const plannedSecs = st.study.studyDurationMinutes * 60;
-        const leftSecs = t.endTimestamp ? Math.max(0, Math.ceil((t.endTimestamp - Date.now()) / 1000)) : (t.remainingSeconds || 0);
-        st.study.sessions.unshift({
-          id: FF.Utils.uid('std'),
-          date: today,
-          durationMinutes: Math.max(1, Math.round(Math.max(60, plannedSecs - leftSecs) / 60)),
-          completedAt: new Date().toISOString()
-        });
-        t.phase = 'break';
-        t.remainingSeconds = st.study.breakDurationMinutes * 60;
-      } else {
-        t.phase = 'study';
-        t.remainingSeconds = st.study.studyDurationMinutes * 60;
-      }
-      t.status = 'idle';
-      t.endTimestamp = null;
-      t.justCompletedPhase = completedPhase;
+  function applyPreset(studyMins, breakMins) {
+    clearInterval(tickIv);
+    tickIv = null;
+    S().updateState((s) => {
+      s.study.studyDurationMinutes = studyMins;
+      s.study.breakDurationMinutes = breakMins;
+      s.study.timer.phase = 'study';
+      s.study.timer.status = 'idle';
+      s.study.timer.endTimestamp = null;
+      s.study.timer.remainingSeconds = studyMins * 60;
     });
-    syncNativeFocusShield(updated);
-    FF.Utils.haptic?.(16);
-    FF.Utils.playChime?.();
-    FF.Notifications?.sendBrowserNotification(
-      completedPhase === 'study' ? 'Focus Block Completed' : 'Break Finished',
-      completedPhase === 'study' ? 'Well done. Time to recover.' : 'Ready for your next deep focus session.'
-    );
-    if (autoNext) startTimer();
-    else FF.Navigation.refreshActiveView();
+    T()?.playThemeSfx?.('tap');
+    FF.App?.renderLiveFocusPill?.();
+    render();
   }
 
-  function openEmergencyExitModal() {
-    const strict = Boolean(FF.Storage.getState().study.distraction?.strictExit);
-    let countdown = strict ? 10 : 0, cdTimer = null;
-    FF.Utils.openModal({
-      title: 'Emergency Exit',
+  function openLogBlockModal() {
+    U().openModal({
+      title: 'Log Study Block',
       bodyHtml: `
-        <div class="stack-md">
-          <p class="muted-text">Pausing Focus Shield early requires reflection.</p>
-          ${strict ? '<div class="glass-subcard"><strong>Strict Mode:</strong> Wait <span id="ee-wait-sec" class="tabular">10</span>s and type <code>exit focus</code>.</div>' : ''}
-          <div class="form-group"><label class="form-label" for="exit-reason-input">Reason *</label><textarea id="exit-reason-input" class="input-field" placeholder="Why are you pausing early?"></textarea></div>
-          ${strict ? '<input type="text" id="ee-phrase-inp" class="input-field" placeholder="Type: exit focus">' : ''}
-          <p id="exit-err" class="error-text hidden"></p>
-        </div>`,
-      footerHtml: `
-        <button type="button" class="btn btn-ghost" id="ee-cancel">Stay Focused</button>
-        <button type="button" class="btn btn-danger" id="ee-confirm" ${strict ? 'disabled' : ''}>${strict ? 'Wait 10s...' : 'Log & Exit'}</button>`,
-      onOpen: (body, footer) => {
-        const okBtn = footer.querySelector('#ee-confirm');
-        if (strict) {
-          const waitEl = body.querySelector('#ee-wait-sec');
-          cdTimer = setInterval(() => {
-            countdown--;
-            if (waitEl) waitEl.textContent = String(Math.max(0, countdown));
-            if (countdown <= 0) {
-              clearInterval(cdTimer);
-              okBtn.disabled = false;
-              okBtn.textContent = 'Log & Exit';
-            }
-          }, 1000);
-        }
-        footer.querySelector('#ee-cancel').addEventListener('click', () => {
-          clearInterval(cdTimer);
-          FF.Utils.closeModal();
-        });
-        okBtn.addEventListener('click', () => {
-          const reason = body.querySelector('#exit-reason-input').value.trim(), err = body.querySelector('#exit-err');
-          if (reason.length < 4) {
-            err.textContent = 'Enter at least 4 characters.';
-            err.classList.remove('hidden');
-            return;
-          }
-          if (strict && body.querySelector('#ee-phrase-inp').value.trim().toLowerCase() !== 'exit focus') {
-            err.textContent = 'Type "exit focus" to confirm.';
-            err.classList.remove('hidden');
-            return;
-          }
-          clearInterval(cdTimer);
-          const updated = FF.Storage.updateState((s) => {
-            s.study.distraction.emergencyExits.unshift({
-              id: FF.Utils.uid('exit'),
-              time: new Date().toISOString(),
-              reason
-            });
-            if (s.study.timer.status === 'running') {
-              s.study.timer.remainingSeconds = Math.max(1, Math.ceil((s.study.timer.endTimestamp - Date.now()) / 1000));
-              s.study.timer.status = 'paused';
-              s.study.timer.endTimestamp = null;
-            }
+        <form id="st-log-form" class="stack-sm">
+          <div class="form-group"><label class="form-label" for="st-l-subj">Subject / Topic</label><input id="st-l-subj" class="input-field" placeholder="e.g. Physics • Mechanics" required></div>
+          <div class="form-row">
+            <div class="form-group"><label class="form-label" for="st-l-mins">Duration (mins)</label><input id="st-l-mins" type="number" min="5" max="480" class="input-field" value="50" required></div>
+            <div class="form-group"><label class="form-label" for="st-l-date">Date</label><input id="st-l-date" type="date" class="input-field" value="${todayStr()}"></div>
+          </div>
+          <button type="submit" class="btn btn-primary">Save Block</button>
+        </form>`,
+      onOpen: (body) => {
+        body.querySelector('#st-log-form').onsubmit = (e) => {
+          e.preventDefault();
+          const mins = Math.max(5, Number(body.querySelector('#st-l-mins').value) || 50);
+          const subj = body.querySelector('#st-l-subj').value.trim() || 'Study Session';
+          const date = body.querySelector('#st-l-date').value || todayStr();
+          S().updateState((s) => {
+            s.study.sessions = s.study.sessions || [];
+            s.study.sessions.unshift({ id: U().uid('sess'), date, durationMinutes: mins, subject: subj, completedAt: Date.now() });
           });
-          if (tickInterval) clearInterval(tickInterval);
-          syncNativeFocusShield(updated);
-          FF.Utils.closeModal();
-          FF.App?.renderLiveFocusPill?.();
+          S().addXP(mins * 2);
+          U().closeModal();
+          U().showToast(`Logged ${mins}m`);
           render();
-        });
+        };
       }
     });
   }
 
-  async function openDeviceAppPickerModal() {
-    FF.Utils.openModal({
-      title: 'Choose Apps to Block',
-      bodyHtml: `
-        <div class="stack-sm" style="max-width:100%;overflow-x:hidden;">
-          <input type="text" id="dev-app-search" class="input-field" placeholder="Search installed apps..." autocomplete="off">
-          <div id="dev-app-list" class="app-picker-list" style="max-height:280px;overflow-y:auto;padding-right:4px;">
-            <p class="muted-text">Reading device apps...</p>
-          </div>
-        </div>`,
-      footerHtml: '<button type="button" class="btn btn-primary" id="dev-app-done">Done</button>',
-      onOpen: async (body, footer) => {
-        const listEl = body.querySelector('#dev-app-list');
-        const searchEl = body.querySelector('#dev-app-search');
-
-        let rawApps = [];
-        if (FF.Native?.isNativeAndroid()) {
-          const res = await FF.Native.getInstalledApps();
-          if (Array.isArray(res?.apps)) rawApps = res.apps;
-        }
-
-        if (!rawApps || rawApps.length === 0) {
-          rawApps = [
-            { name: 'YouTube', package: 'com.google.android.youtube' },
-            { name: 'Instagram', package: 'com.instagram.android' },
-            { name: 'Reddit', package: 'com.reddit.frontpage' },
-            { name: 'Chrome', package: 'com.android.chrome' },
-            { name: 'TikTok', package: 'com.zhiliaoapp.musically' },
-            { name: 'Twitter / X', package: 'com.twitter.android' }
-          ];
-        }
-
-        function drawApps() {
-          const q = searchEl.value.trim().toLowerCase();
-          const blockedSet = new Set((FF.Storage.getState().study.distraction.blockedApps || []).map((b) => (b.packageName || b.package || b.name || '').toLowerCase()));
-          const filtered = rawApps.filter((a) => {
-            const n = (a.name || '').toLowerCase();
-            const p = (a.package || a.packageName || '').toLowerCase();
-            return !q || n.includes(q) || p.includes(q);
-          });
-
-          if (!filtered.length) {
-            listEl.innerHTML = '<p class="muted-text" style="padding:0.75rem 0;">No matching apps found.</p>';
-            return;
-          }
-
-          listEl.innerHTML = filtered.map((app) => {
-            const pkg = app.package || app.packageName || app.name;
-            const isChecked = blockedSet.has(pkg.toLowerCase()) || blockedSet.has((app.name || '').toLowerCase());
-            return `
-              <label class="glass-subcard flex-between" style="padding:0.65rem 0.85rem;margin-bottom:0.4rem;cursor:pointer;">
-                <div style="min-width:0;flex:1;">
-                  <div style="font-weight:700;font-size:0.92rem;color:var(--ink);">${FF.Utils.escapeHtml(app.name)}</div>
-                  <div class="tiny-note" style="word-break:break-all;">${FF.Utils.escapeHtml(pkg)}</div>
-                </div>
-                <span class="switch">
-                  <input type="checkbox" data-pkg="${FF.Utils.escapeHtml(pkg)}" data-appname="${FF.Utils.escapeHtml(app.name)}" ${isChecked ? 'checked' : ''}>
-                  <span class="switch-slider"></span>
-                </span>
-              </label>
-            `;
-          }).join('');
-
-          listEl.querySelectorAll('input[type="checkbox"]').forEach((chk) => {
-            chk.addEventListener('change', () => {
-              const pkg = chk.dataset.pkg, name = chk.dataset.appname;
-              FF.Storage.updateState((s) => {
-                if (chk.checked) {
-                  if (!s.study.distraction.blockedApps.some((x) => (x.packageName || x.package) === pkg)) {
-                    s.study.distraction.blockedApps.push({
-                      id: FF.Utils.uid('app'),
-                      name,
-                      packageName: pkg,
-                      package: pkg,
-                      dailyLimitMins: 30,
-                      allowedDuringFocus: false
-                    });
-                  }
-                } else {
-                  s.study.distraction.blockedApps = s.study.distraction.blockedApps.filter((x) => (x.packageName || x.package) !== pkg && x.name !== name);
-                }
-              });
-              FF.Utils.haptic?.(8);
-            });
-          });
-        }
-
-        drawApps();
-        searchEl.addEventListener('input', drawApps);
-        footer.querySelector('#dev-app-done').addEventListener('click', () => {
-          FF.Utils.closeModal();
-          syncNativeFocusShield(FF.Storage.getState());
-          render();
-        });
-      }
-    });
-  }
-
-  async function updatePermissionsUi(container) {
-    if (!container || !FF.Native?.getPermissionStatuses) return;
-    const p = await FF.Native.getPermissionStatuses();
-    const missing = [];
-
-    if (!p.accessibility) {
-      missing.push(`
-        <div class="glass-subcard flex-between" style="padding:0.65rem 0.85rem;border-left:3px solid var(--accent-primary);">
-          <div>
-            <strong>1. Accessibility Service</strong>
-            <div class="tiny-note">Instant foreground app kick &amp; browser shielding</div>
-          </div>
-          <button type="button" class="btn btn-primary btn-sm" id="perm-acc-grant">Enable</button>
-        </div>
-      `);
-    }
-
-    if (!p.overlay) {
-      missing.push(`
-        <div class="glass-subcard flex-between" style="padding:0.65rem 0.85rem;border-left:3px solid var(--accent-primary);">
-          <div>
-            <strong>2. Display Over Apps (Overlay)</strong>
-            <div class="tiny-note">Draws the Obsidian Shield warning card</div>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm" id="perm-ov-grant">Allow</button>
-        </div>
-      `);
-    }
-
-    if (missing.length > 0) {
-      container.innerHTML = `
-        <div class="glass-subcard stack-sm" style="background:rgba(var(--primary-rgb),0.08);border:1px dashed var(--accent-primary);margin-bottom:0.75rem;">
-          <div class="flex-between">
-            <strong style="color:var(--accent-primary);font-size:0.88rem;">Shield Setup Checklist</strong>
-            <span class="badge-pill">${missing.length} missing</span>
-          </div>
-          <div class="stack-sm">${missing.join('')}</div>
-        </div>
-      `;
-      container.querySelector('#perm-acc-grant')?.addEventListener('click', () => FF.Native.openAccessibilitySettings());
-      container.querySelector('#perm-ov-grant')?.addEventListener('click', () => FF.Native.openOverlaySettings());
+  function syncTimerOnLoad() {
+    const t = S()?.getState?.()?.study?.timer;
+    if (!t || t.status !== 'running') return;
+    if (t.endTimestamp && t.endTimestamp <= Date.now()) {
+      completeCurrentPhase();
     } else {
-      container.innerHTML = `
-        <div class="flex-between glass-subcard" style="padding:0.6rem 0.85rem;margin-bottom:0.75rem;border-color:var(--accent-secondary);">
-          <span style="font-weight:700;font-size:0.88rem;color:var(--accent-secondary);">✓ All Shield Permissions Granted</span>
-          <span class="badge-pill badge-sage">Shield Ready</span>
-        </div>
-      `;
+      ensureTimerLoop();
     }
   }
 
   function render() {
     const root = document.getElementById('view-study');
     if (!root) return;
-    const st = FF.Storage.getState(), stats = getTodayStudyStats(), timer = st.study.timer, today = FF.Utils.todayStr(), dist = st.study.distraction || {};
-    const blockedCount = (dist.blockedApps || []).length;
-    const studyPct = Math.min(100, Math.round((stats.totalMins / Math.max(1, stats.targetMins)) * 100));
+
+    const st = S().getState();
+    const study = st.study || {};
+    const t = study.timer || { phase: 'study', status: 'idle', remainingSeconds: (study.studyDurationMinutes || 50) * 60 };
+    const meta = T()?.getMeta?.() || {};
+    const today = todayStr();
+
+    const targetMins = Math.max(30, Number(study.dailyTargetMinutes || 360));
+    const sessionsToday = (study.sessions || []).filter((x) => x.date === today);
+    const studiedMins = sessionsToday.reduce((a, b) => a + Number(b.durationMinutes || 0), 0);
+    const remainingMins = Math.max(0, targetMins - studiedMins);
+    const goalPct = Math.min(100, Math.round((studiedMins / targetMins) * 100));
+
+    const studyPreset = Number(study.studyDurationMinutes || 50);
+    const breakPreset = Number(study.breakDurationMinutes || 10);
+    const phaseTotalSec = Math.max(60, (t.phase === 'break' ? breakPreset : studyPreset) * 60);
+    const timerPct = Math.min(100, Math.max(0, ((phaseTotalSec - (t.remainingSeconds || 0)) / phaseTotalSec) * 100));
+    const isRunning = t.status === 'running';
+    const emergeCls = shouldEmergeNextRender ? 'nx-timer-emerge' : '';
+    shouldEmergeNextRender = false;
 
     root.innerHTML = `
       <div class="section-header">
-        <h2 class="section-title">Deep Focus &amp; Study</h2>
-        <button type="button" class="btn btn-ghost btn-sm" id="study-log-manual-btn">+ Log Study Block</button>
+        <div class="section-title-row">
+          <h2 class="section-title">Deep Focus &amp; Study</h2>
+          <div class="section-theme-stripe"></div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="st-log-btn">+ Log Block</button>
       </div>
 
-      <!-- 4 Bento Metric Cards -->
-      <div class="study-bento-grid">
-        <div class="study-bento-card">
-          <div class="study-bento-head">
-            <span class="study-bento-title">Daily Target</span>
-            <span class="study-bento-icon">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="2"/></svg>
-            </span>
-          </div>
-          <div>
-            <div class="study-bento-val">${(stats.targetMins / 60).toFixed(1)}h</div>
-            <div class="study-bento-sub">${stats.targetMins} mins planned</div>
-          </div>
-          <div class="progress-track" style="height:4px;"><div class="progress-fill" style="width:${studyPct}%;"></div></div>
+      <div class="grid-2" style="margin-bottom:0.78rem;">
+        <div class="glass-card card-pad stack-sm">
+          ${T()?.renderCardProps?.(undefined, 'st_kpi_1') || ''}
+          <span class="form-label">Daily Target</span>
+          <strong style="font-family:var(--font-mono);font-size:1.35rem;">${(targetMins / 60).toFixed(1)}h</strong>
+          <span class="tiny-note tabular-nums">${targetMins} mins planned</span>
         </div>
-
-        <div class="study-bento-card">
-          <div class="study-bento-head">
-            <span class="study-bento-title" style="color:var(--accent-tertiary);">Studied Today</span>
-            <span class="study-bento-icon">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 6 12 12 16 14"/></svg>
-            </span>
-          </div>
-          <div>
-            <div class="study-bento-val" style="color:var(--accent-tertiary);">${Math.floor(stats.totalMins / 60)}h ${stats.totalMins % 60}m</div>
-            <div class="study-bento-sub" style="color:var(--accent-tertiary);">${studyPct}% of goal reached</div>
-          </div>
-          <div class="progress-track" style="height:4px;"><div class="progress-fill" style="width:${studyPct}%;background:var(--accent-tertiary);"></div></div>
+        <div class="glass-card card-pad stack-sm">
+          ${T()?.renderCardProps?.(undefined, 'st_kpi_2') || ''}
+          <span class="form-label" style="color:var(--accent-tertiary);">Studied Today</span>
+          <strong style="font-family:var(--font-mono);font-size:1.35rem;color:var(--accent-tertiary);">${fmtHrsMins(studiedMins)}</strong>
+          <span class="tiny-note tabular-nums">${goalPct}% of goal</span>
         </div>
-
-        <div class="study-bento-card">
-          <div class="study-bento-head">
-            <span class="study-bento-title">Remaining</span>
-            <span class="study-bento-icon">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-            </span>
-          </div>
-          <div>
-            <div class="study-bento-val">${Math.floor(stats.remainingMins / 60)}h ${stats.remainingMins % 60}m</div>
-            <div class="study-bento-sub">${stats.remainingMins > 0 ? 'To hit baseline' : 'Target reached!'}</div>
-          </div>
-          <div class="progress-track" style="height:4px;"><div class="progress-fill" style="width:${100 - studyPct}%;"></div></div>
+        <div class="glass-card card-pad stack-sm">
+          ${T()?.renderCardProps?.(undefined, 'st_kpi_3') || ''}
+          <span class="form-label">Remaining</span>
+          <strong style="font-family:var(--font-mono);font-size:1.35rem;">${fmtHrsMins(remainingMins)}</strong>
+          <span class="tiny-note">To hit baseline</span>
         </div>
-
-        <div class="study-bento-card">
-          <div class="study-bento-head">
-            <span class="study-bento-title">Consistency</span>
-            <span class="study-bento-icon">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            </span>
-          </div>
-          <div>
-            <div class="study-bento-val">${stats.consistencyPct}%</div>
-            <div class="study-bento-sub">${stats.sessionsCount} sessions today</div>
-          </div>
-          <div class="progress-track" style="height:4px;"><div class="progress-fill" style="width:${stats.consistencyPct}%;"></div></div>
+        <div class="glass-card card-pad stack-sm">
+          ${T()?.renderCardProps?.(undefined, 'st_kpi_4') || ''}
+          <span class="form-label">Sessions</span>
+          <strong style="font-family:var(--font-mono);font-size:1.35rem;">${sessionsToday.length}</strong>
+          <span class="tiny-note">${goalPct}% daily progress</span>
         </div>
       </div>
 
-      <!-- Centered Timer Hero Window -->
-      <div class="glass-card study-timer-card">
-        <span class="study-session-pill">${timer.phase === 'study' ? 'Deep Work Session' : 'Recovery Break'} • ${timer.status.toUpperCase()}</span>
-        <div id="study-timer-digits" class="study-timer-display">${formatMMSS(timer.remainingSeconds)}</div>
+      <div class="glass-card card-pad stack-md" style="margin-bottom:0.78rem;align-items:center;text-align:center;">
+        ${T()?.renderCardProps?.(undefined, 'st_timer') || ''}
+        <div class="flex-between" style="width:100%;">
+          <span class="badge-pill">${esc(t.phase === 'break' ? (meta.rest || 'BREAK') : (meta.focus || 'DEEP FOCUS'))} • ${esc(t.status.toUpperCase())}</span>
+          <span class="tiny-note tabular-nums">${goalPct}% today</span>
+        </div>
+        <div style="width:100%;">${T()?.renderBar?.(goalPct) || ''}</div>
 
-        <!-- Presets -->
-        <div class="study-preset-row">
-          <button type="button" class="study-preset-btn ${st.study.studyDurationMinutes === 25 ? 'active' : ''}" data-preset-focus="25:5">25 / 5</button>
-          <button type="button" class="study-preset-btn ${st.study.studyDurationMinutes === 50 ? 'active' : ''}" data-preset-focus="50:10">50 / 10</button>
-          <button type="button" class="study-preset-btn ${st.study.studyDurationMinutes === 90 ? 'active' : ''}" data-preset-focus="90:15">90 / 15</button>
+        <div id="study-gauge-slot" class="${emergeCls}">
+          ${T()?.renderGauge?.(timerPct, {
+            size: 168,
+            centerText: fmtMMSS(t.remainingSeconds),
+            subText: t.phase === 'break' ? (meta.rest || 'BREAK') : (meta.focus || 'DEEP FOCUS')
+          }) || `<div id="study-live-clock" style="font-family:var(--font-mono);font-size:2.8rem;font-weight:800;">${fmtMMSS(t.remainingSeconds)}</div>`}
         </div>
 
-        <!-- Controls -->
-        <div class="study-action-row">
-          ${timer.status === 'running' ? '<button type="button" class="btn btn-ghost" id="timer-pause-btn">Pause</button>' : `<button type="button" class="btn btn-primary" id="timer-start-btn">${timer.status === 'paused' ? 'Resume' : 'Start Focus'}</button>`}
-          ${timer.status !== 'idle' ? '<button type="button" class="btn btn-sage" id="timer-complete-btn">Finish</button>' : ''}
-          <button type="button" class="btn btn-ghost" id="timer-reset-btn">Reset</button>
+        <div class="chip-group" style="justify-content:center;">
+          <button type="button" class="chip-btn ${studyPreset === 25 && breakPreset === 5 ? 'active' : ''}" data-st-preset="25,5">25 / 5</button>
+          <button type="button" class="chip-btn ${studyPreset === 50 && breakPreset === 10 ? 'active' : ''}" data-st-preset="50,10">50 / 10</button>
+          <button type="button" class="chip-btn ${studyPreset === 90 && breakPreset === 15 ? 'active' : ''}" data-st-preset="90,15">90 / 15</button>
         </div>
 
-        ${timer.status === 'running' ? `
-          <div style="margin-top:0.4rem;">
-            <button type="button" class="btn btn-danger btn-sm" id="study-emergency-exit">Emergency Exit</button>
-          </div>` : ''}
+        <div class="grid-3" style="width:100%;">
+          <button type="button" class="btn btn-primary" id="st-toggle-btn">${isRunning ? 'Pause' : esc(meta.focusBtn || 'Start Focus')}</button>
+          <button type="button" class="btn btn-ghost" id="st-zen-btn">Zen Mode</button>
+          <button type="button" class="btn btn-ghost" id="st-reset-btn">Reset</button>
+        </div>
       </div>
 
-      <!-- Target & Timer Settings Card -->
-      <div class="glass-card card-pad stack-sm">
-        <h3 style="font-size:1.15rem;margin:0 0 0.4rem 0;">Target &amp; Timer Settings</h3>
-        <div class="form-row">
-          <div class="form-group">
-            <label class="form-label" for="std-target-hrs">Daily Target (Hours)</label>
-            <input type="number" step="0.5" min="0.5" max="16" id="std-target-hrs" class="input-field" value="${(st.study.dailyTargetMinutes / 60).toFixed(1)}">
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="std-study-mins">Focus Block (Mins)</label>
-            <input type="number" min="5" max="180" id="std-study-mins" class="input-field" value="${st.study.studyDurationMinutes}">
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label class="form-label" for="std-break-mins">Break Length (Mins)</label>
-            <input type="number" min="1" max="60" id="std-break-mins" class="input-field" value="${st.study.breakDurationMinutes}">
-          </div>
-          <div class="form-group" style="justify-content:flex-end;">
-            <label class="switch-row">
-              <span>Auto-Start Next Block</span>
-              <span class="switch"><input type="checkbox" id="std-auto-next" ${st.study.autoStartNext ? 'checked' : ''}><span class="switch-slider"></span></span>
-            </label>
-          </div>
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" id="std-save-prefs" style="margin-top:0.4rem;">Save Settings</button>
-      </div>
-
-      <!-- Full Nexora Shield Window -->
-      <div class="glass-card card-pad stack-sm">
+      <div class="glass-card card-pad stack-sm" style="margin-bottom:0.78rem;">
         <div class="flex-between">
           <div>
-            <h3 style="font-size:1.2rem;margin:0;">Nexora Shield</h3>
-            <div class="tiny-note">Automated distraction blocker &amp; website filter</div>
+            <strong style="font-size:1.05rem;">Offline PDF Reader</strong>
+            <div class="tiny-note">Study textbooks &amp; notes directly inside Nexora (cached locally).</div>
           </div>
-          <span class="badge-pill">${blockedCount} apps configured</span>
+          <label class="btn btn-primary btn-sm" style="cursor:pointer;" for="st-pdf-inp">+ Open PDF<input type="file" id="st-pdf-inp" accept="application/pdf" class="hidden"></label>
         </div>
-
-        <div id="study-shield-perms"></div>
-
-        <label class="switch-row" style="padding-top:0.4rem;">
-          <div>
-            <strong>Block Selected Apps</strong>
-            <div class="tiny-note">Boots distractions to home screen and presents Obsidian Shield</div>
-          </div>
-          <span class="switch">
-            <input type="checkbox" id="dist-app-toggle" ${dist.appBlockingEnabled ? 'checked' : ''}>
-            <span class="switch-slider"></span>
-          </span>
-        </label>
-
-        <div class="flex-center" style="flex-wrap:wrap;margin:0.25rem 0 0.5rem;gap:0.5rem;">
-          <button type="button" class="btn btn-primary btn-sm" id="dist-pick-apps-btn">Choose Apps (${blockedCount})</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="dist-test-shield-btn">Verify Shield Active</button>
-        </div>
-
-        ${blockedCount > 0 ? `
-          <div class="chip-group" style="margin-bottom:0.4rem;">
-            ${dist.blockedApps.map((a) => `<span class="badge-pill badge-sage">${FF.Utils.escapeHtml(a.name || a.packageName || a.package)}</span>`).join('')}
-          </div>` : ''}
-
-        <label class="switch-row">
-          <div>
-            <strong>Website Filter (Browser URL Shield)</strong>
-            <div class="tiny-note">Monitors address bar in Chrome, Brave, Firefox &amp; Samsung Internet</div>
-          </div>
-          <span class="switch">
-            <input type="checkbox" id="dist-web-toggle" ${dist.websiteBlockingEnabled ? 'checked' : ''}>
-            <span class="switch-slider"></span>
-          </span>
-        </label>
-
-        <div class="form-group">
-          <label class="form-label" for="dist-web-list">Blocked Websites (comma separated)</label>
-          <input id="dist-web-list" class="input-field" value="${FF.Utils.escapeHtml((dist.blockedWebsites || []).join(', '))}" placeholder="e.g., instagram.com, reddit.com">
-        </div>
-
-        <div class="form-group">
-          <label class="form-label" for="dist-warning-msg">Shield Overlay Warning Message</label>
-          <input id="dist-warning-msg" class="input-field" value="${FF.Utils.escapeHtml(dist.warningMessage || 'Stay aligned with your focus session.')}">
-        </div>
-
-        <label class="switch-row">
-          <div>
-            <strong>Strict Emergency Exit</strong>
-            <div class="tiny-note">Requires 10-second wait and confirmation phrase to pause early</div>
-          </div>
-          <span class="switch">
-            <input type="checkbox" id="dist-strict-exit" ${dist.strictExit ? 'checked' : ''}>
-            <span class="switch-slider"></span>
-          </span>
-        </label>
-
-        <div class="flex-center" style="margin-top:0.45rem;">
-          <button type="button" class="btn btn-sage" id="dist-save-btn">Save Shield Rules</button>
-        </div>
+        <div class="tiny-note" id="st-pdf-status">Small PDFs (≤10 MB) are cached offline in NexoraDB.</div>
       </div>
-    `;
 
-    updatePermissionsUi(root.querySelector('#study-shield-perms'));
+      <div class="glass-card card-pad stack-sm">
+        <strong style="font-size:1.05rem;">Target &amp; Timer Settings</strong>
+        <form id="st-settings-form" class="stack-sm">
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="st-cfg-target">Daily Target (Hours)</label>
+              <input id="st-cfg-target" type="number" step="0.5" min="1" max="16" class="input-field" value="${(targetMins / 60).toFixed(1)}">
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="st-cfg-focus">Focus Block (Mins)</label>
+              <input id="st-cfg-focus" type="number" min="5" max="180" class="input-field" value="${studyPreset}">
+            </div>
+          </div>
+          <button type="submit" class="btn btn-sage btn-sm">Save Settings</button>
+        </form>
+      </div>`;
 
-    root.querySelector('#dist-test-shield-btn')?.addEventListener('click', async () => {
-      const p = await FF.Native.getPermissionStatuses();
-      if (!p.accessibility && !p.overlay) {
-        FF.Utils.showToast('Please enable Accessibility and Overlay first.');
+    root.querySelector('#st-log-btn').onclick = openLogBlockModal;
+    root.querySelector('#st-toggle-btn').onclick = () => {
+      if (isRunning) {
+        pauseTimer();
+      } else if (t.status === 'paused') {
+        startTimer();
       } else {
-        FF.Utils.showToast('Nexora Shield is armed and ready.');
+        T()?.playLaunchSequence?.(() => startTimer({ emerge: true }));
       }
+    };
+    root.querySelector('#st-zen-btn').onclick = () => {
+      if (!isRunning && t.status === 'idle') {
+        T()?.playLaunchSequence?.(() => {
+          startTimer({ emerge: true });
+          FF.App?.enterZen?.();
+        });
+      } else {
+        if (!isRunning) startTimer();
+        FF.App?.enterZen?.();
+      }
+    };
+    root.querySelector('#st-reset-btn').onclick = resetTimer;
+
+    root.querySelectorAll('[data-st-preset]').forEach((b) => {
+      b.onclick = () => {
+        const [sm, bm] = b.dataset.stPreset.split(',').map(Number);
+        applyPreset(sm, bm);
+      };
     });
 
-    root.querySelector('#timer-start-btn')?.addEventListener('click', () => startTimer());
-    root.querySelector('#timer-pause-btn')?.addEventListener('click', pauseTimer);
-    root.querySelector('#timer-reset-btn')?.addEventListener('click', resetTimer);
-    root.querySelector('#timer-complete-btn')?.addEventListener('click', completeCurrentPhase);
-    root.querySelector('#study-emergency-exit')?.addEventListener('click', openEmergencyExitModal);
-    root.querySelector('#dist-pick-apps-btn')?.addEventListener('click', openDeviceAppPickerModal);
+    root.querySelector('#st-pdf-inp').onchange = (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const stEl = root.querySelector('#st-pdf-status');
+      if (stEl) stEl.textContent = `Loaded: ${f.name} (${(f.size / (1024 * 1024)).toFixed(1)} MB)`;
+      if (f.size <= 10 * 1024 * 1024 && M()?.savePdf) {
+        const r = new FileReader();
+        r.onload = () => M().savePdf(U().uid('pdf'), f.name, r.result).then(() => U().showToast('PDF cached offline')).catch(() => {});
+        r.readAsDataURL(f);
+      }
+    };
 
-    root.querySelectorAll('[data-preset-focus]').forEach((chip) => chip.addEventListener('click', () => {
-      const [f, b] = chip.dataset.presetFocus.split(':').map(Number);
-      FF.Storage.updateState((s) => {
-        s.study.studyDurationMinutes = f;
-        s.study.breakDurationMinutes = b;
-        if (s.study.timer.status === 'idle') s.study.timer.remainingSeconds = (s.study.timer.phase === 'study' ? f : b) * 60;
-      });
-      FF.Utils.haptic?.(8);
-      render();
-    }));
-
-    root.querySelector('#std-save-prefs')?.addEventListener('click', () => {
-      const hrs = Math.max(0.5, Number(root.querySelector('#std-target-hrs').value || 6));
-      const sMins = Math.max(5, Number(root.querySelector('#std-study-mins').value || 50));
-      const bMins = Math.max(1, Number(root.querySelector('#std-break-mins').value || 10));
-      FF.Storage.updateState((s) => {
+    root.querySelector('#st-settings-form').onsubmit = (e) => {
+      e.preventDefault();
+      const hrs = Math.max(0.5, Math.min(16, Number(root.querySelector('#st-cfg-target').value) || 6));
+      const fMins = Math.max(5, Math.min(180, Number(root.querySelector('#st-cfg-focus').value) || 50));
+      S().updateState((s) => {
         s.study.dailyTargetMinutes = Math.round(hrs * 60);
-        s.study.studyDurationMinutes = sMins;
-        s.study.breakDurationMinutes = bMins;
-        s.study.autoStartNext = root.querySelector('#std-auto-next').checked;
-        if (s.study.timer.status === 'idle') s.study.timer.remainingSeconds = (s.study.timer.phase === 'study' ? sMins : bMins) * 60;
+        s.study.studyDurationMinutes = fMins;
+        if (s.study.timer.status !== 'running') s.study.timer.remainingSeconds = fMins * 60;
       });
-      FF.Utils.showToast('Study settings saved.');
+      U().showToast('Study settings saved');
       render();
-    });
-
-    root.querySelector('#dist-save-btn')?.addEventListener('click', () => {
-      const updated = FF.Storage.updateState((s) => {
-        s.study.distraction.websiteBlockingEnabled = root.querySelector('#dist-web-toggle').checked;
-        s.study.distraction.appBlockingEnabled = root.querySelector('#dist-app-toggle').checked;
-        s.study.distraction.strictExit = root.querySelector('#dist-strict-exit').checked;
-        s.study.distraction.blockedWebsites = root.querySelector('#dist-web-list').value.split(',').map((x) => x.trim()).filter(Boolean);
-        s.study.distraction.warningMessage = root.querySelector('#dist-warning-msg').value.trim() || 'Stay focused.';
-      });
-      syncNativeFocusShield(updated);
-      FF.Utils.showToast('Shield rules saved.');
-      render();
-    });
-
-    root.querySelector('#study-log-manual-btn')?.addEventListener('click', () => {
-      FF.Utils.openModal({
-        title: 'Log Self-Study Block',
-        bodyHtml: `
-          <div class="form-group"><label class="form-label" for="manual-std-mins">Duration (Minutes)</label><input type="number" id="manual-std-mins" class="input-field" min="5" max="600" value="50"></div>
-          <div class="form-group"><label class="form-label" for="manual-std-date">Date</label><input type="date" id="manual-std-date" class="input-field" value="${today}"></div>`,
-        footerHtml: '<button type="button" class="btn btn-primary" id="manual-std-save">Save Study Time</button>',
-        onOpen: (body, footer) => footer.querySelector('#manual-std-save').addEventListener('click', () => {
-          FF.Storage.updateState((s) => {
-            s.study.sessions.unshift({
-              id: FF.Utils.uid('std'),
-              date: body.querySelector('#manual-std-date').value || today,
-              durationMinutes: Math.max(5, Number(body.querySelector('#manual-std-mins').value || 50)),
-              completedAt: new Date().toISOString()
-            });
-          });
-          FF.Utils.closeModal();
-          FF.Navigation.refreshActiveView();
-        })
-      });
-    });
+    };
   }
 
-  FF.Study = {
-    render,
-    syncTimerOnLoad,
-    startTimer,
-    startFromTask,
-    pauseTimer,
-    resetTimer,
-    getTodayStudyStats
-  };
+  FF.Study = { render, startTimer, pauseTimer, resetTimer, syncTimerOnLoad, openLogBlockModal };
 })();

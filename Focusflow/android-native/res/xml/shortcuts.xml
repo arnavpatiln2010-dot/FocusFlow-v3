@@ -1,22 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
-        android:shortcutId="add_task"
+        android:shortcutId="shortcut_focus"
         android:enabled="true"
-        android:icon="@drawable/ff_icon_fg"
-        android:shortcutShortLabel="@string/shortcut_add_task">
-        <intent
-            android:action="android.intent.action.VIEW"
-            android:targetPackage="com.nexora.app"
-            android:targetClass="com.nexora.app.MainActivity">
-            <extra android:name="nxAction" android:value="add_task" />
-        </intent>
-    </shortcut>
-    <shortcut
-        android:shortcutId="start_focus"
-        android:enabled="true"
-        android:icon="@drawable/ff_icon_fg"
-        android:shortcutShortLabel="@string/shortcut_start_focus">
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_start_focus"
+        android:shortcutLongLabel="@string/shortcut_start_focus">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.nexora.app"
@@ -25,10 +14,24 @@
         </intent>
     </shortcut>
     <shortcut
-        android:shortcutId="log_workout"
+        android:shortcutId="shortcut_task"
         android:enabled="true"
-        android:icon="@drawable/ff_icon_fg"
-        android:shortcutShortLabel="@string/shortcut_log_workout">
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_add_task"
+        android:shortcutLongLabel="@string/shortcut_add_task">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.nexora.app"
+            android:targetClass="com.nexora.app.MainActivity">
+            <extra android:name="nxAction" android:value="add_task" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_workout"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_log_workout"
+        android:shortcutLongLabel="@string/shortcut_log_workout">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.nexora.app"
@@ -37,10 +40,11 @@
         </intent>
     </shortcut>
     <shortcut
-        android:shortcutId="open_style"
+        android:shortcutId="shortcut_style"
         android:enabled="true"
-        android:icon="@drawable/ff_icon_fg"
-        android:shortcutShortLabel="@string/shortcut_open_style">
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_open_style"
+        android:shortcutLongLabel="@string/shortcut_open_style">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.nexora.app"

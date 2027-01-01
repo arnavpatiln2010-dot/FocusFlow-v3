@@ -20,6 +20,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -40,26 +42,17 @@ public class NexoraAccessibilityService extends AccessibilityService {
         if (event == null || event.getPackageName() == null) return;
         String pkg = event.getPackageName().toString();
 
-        if (pkg.equals(getPackageName())) {
-            removeOverlay();
-            return;
-        }
-
+        if (pkg.equals(getPackageName())) { removeOverlay(); return; }
         if (pkg.equals("com.android.systemui")) return;
 
         String lowPkg = pkg.toLowerCase(Locale.ROOT);
         if (lowPkg.contains("inputmethod") || lowPkg.contains("gboard") || lowPkg.contains("launcher")) return;
 
         SharedPreferences sp = getSharedPreferences(NexoraNativePlugin.SHIELD_PREFS, MODE_PRIVATE);
-
-        if (!sp.getBoolean("active", false)) {
-            removeOverlay();
-            return;
-        }
+        if (!sp.getBoolean("active", false)) { removeOverlay(); return; }
 
         boolean appBlock = sp.getBoolean("appBlock", false);
         boolean webBlock = sp.getBoolean("webBlock", false);
-
         Set<String> blockedPkgs = sp.getStringSet("blockedPackages", new HashSet<>());
         Set<String> blockedWebs = sp.getStringSet("blockedWebsites", new HashSet<>());
         String warning = sp.getString("warningMessage", "Stay aligned with your focus session.");
@@ -100,7 +93,7 @@ public class NexoraAccessibilityService extends AccessibilityService {
     }
 
     private boolean isBrowserPackage(String p) {
-        return p.contains("chrome") || p.contains("browser") || p.contains("firefox") || p.contains("brave") || p.contains("edge") || p.contains("opera") || p.contains("duckduckgo");
+        return p.contains("chrome") || p.contains("browser") || p.contains("firefox") || p.contains("brave") || p.contains("edge") || p.contains("emmx") || p.contains("opera") || p.contains("duckduckgo");
     }
 
     private String findUrlBarText(AccessibilityNodeInfo root) {
@@ -108,7 +101,10 @@ public class NexoraAccessibilityService extends AccessibilityService {
             "com.android.chrome:id/url_bar",
             "com.sec.android.app.sbrowser:id/location_bar_edit_text",
             "com.brave.browser:id/url_bar",
-            "org.mozilla.firefox:id/mozac_browser_toolbar_url_view"
+            "org.mozilla.firefox:id/mozac_browser_toolbar_url_view",
+            "com.microsoft.emmx:id/url_bar",
+            "com.opera.browser:id/url_field",
+            "com.duckduckgo.mobile.android:id/omnibarTextInput"
         };
         for (String id : urlIds) {
             List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(id);
@@ -124,10 +120,12 @@ public class NexoraAccessibilityService extends AccessibilityService {
         if (now - lastTriggerMs < 1200) return;
         lastTriggerMs = now;
 
-        sp.edit().putInt("blockedCount", sp.getInt("blockedCount", 0) + 1).apply();
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        String prevDate = sp.getString("blockedDate", "");
+        int nextCount = today.equals(prevDate) ? sp.getInt("blockedCount", 0) + 1 : 1;
+        sp.edit().putString("blockedDate", today).putInt("blockedCount", nextCount).apply();
 
         performGlobalAction(GLOBAL_ACTION_HOME);
-
         boolean strict = sp.getBoolean("strictExit", false);
         mainHandler.post(() -> showAccessibilityOverlay(targetName, warningMessage, strict, sp));
     }
@@ -136,6 +134,12 @@ public class NexoraAccessibilityService extends AccessibilityService {
         if (overlayView != null) return;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (wm == null) return;
+
+        int accent = NexoraWidgetHelper.getActiveAccent(this);
+        int sec = NexoraWidgetHelper.getActiveSecondary(this);
+        int bgCol = NexoraWidgetHelper.getActiveBg(this);
+        String concept = NexoraWidgetHelper.getActiveConcept(this);
+        String badgeText = NexoraWidgetHelper.getBadgeLabel(concept) + " SHIELD";
 
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -147,7 +151,7 @@ public class NexoraAccessibilityService extends AccessibilityService {
         params.gravity = Gravity.CENTER;
 
         FrameLayout backdrop = new FrameLayout(this);
-        backdrop.setBackgroundColor(Color.parseColor("#EB0A0A0C"));
+        backdrop.setBackgroundColor(Color.argb(236, Color.red(bgCol) / 2, Color.green(bgCol) / 2, Color.blue(bgCol) / 2));
         backdrop.setPadding(dp(24), dp(24), dp(24), dp(24));
 
         LinearLayout card = new LinearLayout(this);
@@ -156,30 +160,30 @@ public class NexoraAccessibilityService extends AccessibilityService {
         card.setPadding(dp(28), dp(32), dp(28), dp(28));
 
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.parseColor("#151515"));
-        cardBg.setCornerRadius(dp(28));
-        cardBg.setStroke(dp(1.5f), Color.parseColor("#D4C4A8"));
+        cardBg.setColor(Color.argb(245, Math.min(255, Color.red(bgCol) + 10), Math.min(255, Color.green(bgCol) + 10), Math.min(255, Color.blue(bgCol) + 12)));
+        cardBg.setCornerRadius(dp(("f22-stealth".equals(concept) || "abyssal-monarch".equals(concept)) ? 10 : 28));
+        cardBg.setStroke(dp(1.6f), accent);
         card.setBackground(cardBg);
 
         TextView badge = new TextView(this);
-        badge.setText("NEXORA SHIELD");
+        badge.setText(badgeText);
         badge.setTextSize(11);
         badge.setTypeface(Typeface.DEFAULT_BOLD);
         badge.setLetterSpacing(0.14f);
-        badge.setTextColor(Color.parseColor("#8CE0C1"));
+        badge.setTextColor(accent);
         badge.setPadding(dp(14), dp(6), dp(14), dp(6));
 
         GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(Color.parseColor("#152520"));
+        badgeBg.setColor(Color.argb(38, Color.red(accent), Color.green(accent), Color.blue(accent)));
         badgeBg.setCornerRadius(dp(99));
-        badgeBg.setStroke(dp(1), Color.parseColor("#3A7D63"));
+        badgeBg.setStroke(dp(1), Color.argb(140, Color.red(accent), Color.green(accent), Color.blue(accent)));
         badge.setBackground(badgeBg);
 
         TextView title = new TextView(this);
         title.setText("Stay Aligned");
         title.setTextSize(30);
         title.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        title.setTextColor(Color.parseColor("#F2F2F2"));
+        title.setTextColor(Color.parseColor("#FFFFFF"));
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(20), 0, dp(8));
 
@@ -187,7 +191,7 @@ public class NexoraAccessibilityService extends AccessibilityService {
         appPill.setText(blockedAppName + " is blocked during Focus");
         appPill.setTextSize(14);
         appPill.setTypeface(Typeface.DEFAULT_BOLD);
-        appPill.setTextColor(Color.parseColor("#55A88B"));
+        appPill.setTextColor(sec);
         appPill.setGravity(Gravity.CENTER);
         appPill.setPadding(0, 0, 0, dp(14));
 
@@ -206,17 +210,11 @@ public class NexoraAccessibilityService extends AccessibilityService {
         backBtn.setGravity(Gravity.CENTER);
         backBtn.setPadding(dp(20), dp(15), dp(20), dp(15));
 
-        GradientDrawable primaryBg = new GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            new int[]{ Color.parseColor("#8CE0C1"), Color.parseColor("#3A7D63") }
-        );
+        GradientDrawable primaryBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{ accent, sec });
         primaryBg.setCornerRadius(dp(99));
         backBtn.setBackground(primaryBg);
 
-        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        );
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         btnLp.bottomMargin = dp(12);
         backBtn.setLayoutParams(btnLp);
 
@@ -239,7 +237,7 @@ public class NexoraAccessibilityService extends AccessibilityService {
             exitBtn.setText("Pause Shield");
             exitBtn.setTextSize(14);
             exitBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            exitBtn.setTextColor(Color.parseColor("#A89F91"));
+            exitBtn.setTextColor(Color.parseColor("#C2BCB2"));
             exitBtn.setGravity(Gravity.CENTER);
             exitBtn.setPadding(dp(18), dp(12), dp(18), dp(12));
 
@@ -248,11 +246,7 @@ public class NexoraAccessibilityService extends AccessibilityService {
             ghostBg.setCornerRadius(dp(99));
             ghostBg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
             exitBtn.setBackground(ghostBg);
-            exitBtn.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ));
-
+            exitBtn.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
             exitBtn.setOnClickListener(v -> {
                 sp.edit().putBoolean("active", false).apply();
                 removeOverlay();
@@ -260,26 +254,16 @@ public class NexoraAccessibilityService extends AccessibilityService {
             card.addView(exitBtn);
         }
 
-        backdrop.addView(card, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER
-        ));
+        backdrop.addView(card, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         overlayView = backdrop;
-        try {
-            wm.addView(overlayView, params);
-        } catch (Exception ignored) {
-            overlayView = null;
-        }
+        try { wm.addView(overlayView, params); } catch (Exception ignored) { overlayView = null; }
     }
 
     private void removeOverlay() {
         if (overlayView != null && wm != null) {
             mainHandler.post(() -> {
                 if (overlayView != null && wm != null) {
-                    try {
-                        wm.removeView(overlayView);
-                    } catch (Exception ignored) {}
+                    try { wm.removeView(overlayView); } catch (Exception ignored) {}
                     overlayView = null;
                 }
             });
@@ -290,4 +274,4 @@ public class NexoraAccessibilityService extends AccessibilityService {
     public void onInterrupt() {
         removeOverlay();
     }
-                                                               }
+}

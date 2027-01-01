@@ -5,11 +5,14 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import androidx.core.app.NotificationCompat;
 
 public class NexoraActionReceiver extends BroadcastReceiver {
     public static final String ACTION_FIRE = "com.nexora.app.FIRE_REMINDER";
     public static final String ACTION_MARK_DONE = "com.nexora.app.MARK_DONE";
+    public static final String ACTION_STUDY_PAUSE = "com.nexora.app.STUDY_PAUSE";
+    public static final String ACTION_STUDY_FINISH = "com.nexora.app.STUDY_FINISH";
 
     @Override
     public void onReceive(Context ctx, Intent intent) {
@@ -28,6 +31,14 @@ public class NexoraActionReceiver extends BroadcastReceiver {
             return;
         }
 
+        if (ACTION_STUDY_PAUSE.equals(action) || ACTION_STUDY_FINISH.equals(action)) {
+            Intent launch = new Intent(ctx, MainActivity.class);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            launch.putExtra("nxAction", ACTION_STUDY_PAUSE.equals(action) ? "study_pause" : "study_finish");
+            ctx.startActivity(launch);
+            return;
+        }
+
         NexoraNotificationHelper.ensureChannel(ctx);
         String title = intent.getStringExtra("title");
         String body = intent.getStringExtra("body");
@@ -40,8 +51,10 @@ public class NexoraActionReceiver extends BroadcastReceiver {
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, NexoraNotificationHelper.CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setColor(Color.parseColor("#8CE0C1"))
             .setContentTitle(title != null ? title : "Nexora")
             .setContentText(body != null ? body : "")
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body != null ? body : ""))
             .setContentIntent(openPi)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH);

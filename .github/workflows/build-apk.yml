@@ -31,6 +31,134 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Syntax check all JavaScript files
+        run: |
+          for f in js/*.js scripts/*.js android-native/*.js; do
+            if [ -f "$f" ]; then
+              node --check "$f"
+              echo "OK: $f"
+            fi
+          done
+
+      - name: Bundle Offline Exercise DB (876 Exercises)
+        run: |
+          git clone --depth 1 https://github.com/yuhonas/free-exercise-db.git /tmp/exdb
+          mkdir -p assets/exercises/db
+          cp /tmp/exdb/dist/exercises.json assets/exercises/db/
+          cp -r /tmp/exdb/exercises assets/exercises/db/
+          rm -rf assets/exercises/db/exercises/*.json /tmp/exdb
+
+      - name: Bundle Offline Fontsource Fonts
+        run: |
+          mkdir -p /tmp/fxfonts assets/fonts
+          npm --prefix /tmp/fxfonts install --no-save \
+            @fontsource/cormorant-garamond @fontsource/plus-jakarta-sans \
+            @fontsource/jetbrains-mono @fontsource/chakra-petch \
+            @fontsource/cinzel @fontsource/space-grotesk
+          cp -r /tmp/fxfonts/node_modules/@fontsource/* assets/fonts/
+          rm -rf /tmp/fxfonts
+
+      - name: Bundle Offline AI Cutout (isnet_quint8 verified) + OCR + PDF + Pose + JSZip
+        run: |
+          mkdir -p /tmp/nxvendor assets/ai-bg assets/ocr/tessdata assets/pdf/cmaps assets/mediapipe/wasm assets/vendor
+          npm --prefix /tmp/nxvendor install --no-save \
+            @imgly/background-removal tesseract.js tesseract.js-core @tesseract.js-data/eng \
+            pdfjs-dist @mediapipe/tasks-vision jszip
+
+          cp -r /tmp/nxvendor/node_modules/@imgly/background-removal/dist/* assets/ai-bg/
+          IMGLY_VER=$(node -p "require('/tmp/nxvendor/node_modules/@imgly/background-removal/package.json').version")
+          curl -fSL "https://staticimgly.com/@imgly/background-removal-data/${IMGLY_VER}/package.tgz" -o /tmp/imgly-data.tgz
+          tar -xzf /tmp/imgly-data.tgz -C /tmp/
+          cp -r /tmp/package/dist/* assets/ai-bg/
+          rm -rf /tmp/package /tmp/imgly-data.tgz
+          test -f assets/ai-bg/resources.json || ls -la assets/ai-bg/
+
+          cp /tmp/nxvendor/node_modules/tesseract.js/dist/tesseract.min.js assets/ocr/
+          cp /tmp/nxvendor/node_modules/tesseract.js/dist/worker.min.js assets/ocr/
+          cp /tmp/nxvendor/node_modules/tesseract.js-core/tesseract-core*.js assets/ocr/ || true
+          cp /tmp/nxvendor/node_modules/tesseract.js-core/tesseract-core*.wasm assets/ocr/ || true
+          cp /tmp/nxvendor/node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz assets/ocr/tessdata/
+
+          cp /tmp/nxvendor/node_modules/pdfjs-dist/build/pdf.min.mjs assets/pdf/
+          cp /tmp/nxvendor/node_modules/pdfjs-dist/build/pdf.worker.min.mjs assets/pdf/
+          if [ -d /tmp/nxvendor/node_modules/pdfjs-dist/cmaps ]; then
+            cp -r /tmp/nxvendor/node_modules/pdfjs-dist/cmaps/. assets/pdf/cmaps/
+          fi
+
+          cp /tmp/nxvendor/node_modules/@mediapipe/tasks-vision/vision_bundle.mjs assets/mediapipe/
+          cp -r /tmp/nxvendor/node_modules/@mediapipe/tasks-vision/wasm/. assets/mediapipe/wasm/
+          curl -fSL "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task" \
+            -o assets/mediapipe/pose_landmarker_heavy.task
+
+          cp /tmp/nxvendor/node_modules/jszip/dist/jszip.min.js assets/vendor/
+          rm -rf /tmp/nxvendor
+
+      - name: Bundle Offline Flagship Motion & 3D Engines (GSAP, Lenis, Three.js, DotLottie)
+        run: |
+          mkdir -p /tmp/nxengines \
+            assets/vendor/gsap \
+            assets/vendor/lenis \
+            assets/vendor/three/addons/postprocessing \
+            assets/vendor/three/addons/shaders \
+            assets/vendor/dotlottie
+          npm --prefix /tmp/nxengines install --no-save \
+            gsap lenis three @lottiefiles/dotlottie-web
+
+          cp /tmp/nxengines/node_modules/gsap/dist/gsap.min.js assets/vendor/gsap/
+          cp /tmp/nxengines/node_modules/gsap/dist/Flip.min.js assets/vendor/gsap/
+          cp /tmp/nxengines/node_modules/gsap/dist/SplitText.min.js assets/vendor/gsap/
+          cp /tmp/nxengines/node_modules/gsap/dist/DrawSVGPlugin.min.js assets/vendor/gsap/
+          cp /tmp/nxengines/node_modules/gsap/dist/CustomEase.min.js assets/vendor/gsap/
+          cp /tmp/nxengines/node_modules/gsap/dist/MotionPathPlugin.min.js assets/vendor/gsap/
+
+          cp /tmp/nxengines/node_modules/lenis/dist/lenis.min.js assets/vendor/lenis/
+          cp /tmp/nxengines/node_modules/lenis/dist/lenis.css assets/vendor/lenis/
+
+          cp /tmp/nxengines/node_modules/three/build/three.module.js assets/vendor/three/
+          cp /tmp/nxengines/node_modules/three/build/three.core.js assets/vendor/three/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/postprocessing/EffectComposer.js assets/vendor/three/addons/postprocessing/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/postprocessing/MaskPass.js assets/vendor/three/addons/postprocessing/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/postprocessing/OutputPass.js assets/vendor/three/addons/postprocessing/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/postprocessing/Pass.js assets/vendor/three/addons/postprocessing/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/postprocessing/RenderPass.js assets/vendor/three/addons/postprocessing/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/postprocessing/ShaderPass.js assets/vendor/three/addons/postprocessing/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/postprocessing/UnrealBloomPass.js assets/vendor/three/addons/postprocessing/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/shaders/CopyShader.js assets/vendor/three/addons/shaders/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/shaders/LuminosityHighPassShader.js assets/vendor/three/addons/shaders/
+          cp /tmp/nxengines/node_modules/three/examples/jsm/shaders/OutputShader.js assets/vendor/three/addons/shaders/
+
+          cp /tmp/nxengines/node_modules/@lottiefiles/dotlottie-web/dist/index.js assets/vendor/dotlottie/
+          cp /tmp/nxengines/node_modules/@lottiefiles/dotlottie-web/dist/dotlottie.worker.js assets/vendor/dotlottie/
+          cp /tmp/nxengines/node_modules/@lottiefiles/dotlottie-web/dist/dotlottie-player.wasm assets/vendor/dotlottie/
+          cp /tmp/nxengines/node_modules/@lottiefiles/dotlottie-web/dist/dotlottie-player.simd.wasm assets/vendor/dotlottie/
+
+          rm -rf /tmp/nxengines
+
+      - name: Bundle Offline UI, Audio, Physics, Color & Local AI Engines
+        run: |
+          mkdir -p /tmp/nxengines2 \
+            assets/vendor/driver \
+            assets/vendor/confetti \
+            assets/vendor/culori \
+            assets/vendor/howler \
+            assets/vendor/matter \
+            assets/vendor/transformers
+          npm --prefix /tmp/nxengines2 install --no-save \
+            driver.js canvas-confetti culori howler matter-js @xenova/transformers
+
+          cp /tmp/nxengines2/node_modules/driver.js/dist/driver.js.iife.js assets/vendor/driver/
+          cp /tmp/nxengines2/node_modules/driver.js/dist/driver.css assets/vendor/driver/
+          cp /tmp/nxengines2/node_modules/canvas-confetti/dist/confetti.browser.js assets/vendor/confetti/
+          cp /tmp/nxengines2/node_modules/culori/bundled/culori.min.js assets/vendor/culori/
+          cp /tmp/nxengines2/node_modules/howler/dist/howler.min.js assets/vendor/howler/
+          cp /tmp/nxengines2/node_modules/matter-js/build/matter.min.js assets/vendor/matter/
+          cp /tmp/nxengines2/node_modules/@xenova/transformers/dist/transformers.min.js assets/vendor/transformers/
+          cp /tmp/nxengines2/node_modules/@xenova/transformers/dist/ort-wasm.wasm assets/vendor/transformers/ || true
+          cp /tmp/nxengines2/node_modules/@xenova/transformers/dist/ort-wasm-simd.wasm assets/vendor/transformers/ || true
+
+          rm -rf /tmp/nxengines2
+          du -sh assets/vendor assets/vendor/*
+
       - name: Prepare web assets
         run: npm run prepare:www
 
@@ -40,71 +168,21 @@ jobs:
             npx cap add android
           fi
 
-      - name: Purge old icons from android-native cache
-        run: |
-          if [ -d android-native/res ]; then
-            rm -rf android-native/res/mipmap-*
-          fi
-
-      - name: Copy native Java files and resources
-        run: |
-          rm -rf android/app/src/main/java/com/focusflow
-          mkdir -p android/app/src/main/java/com/nexora/app
-          mkdir -p android/app/src/main/res/values
-
-          cp -r android-native/java/. android/app/src/main/java/com/nexora/app/
-
-          if [ -d android-native/res ]; then
-            cp -r android-native/res/. android/app/src/main/res/
-          fi
-
-          cp android-native/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-
-          if [ -f android-native/strings.xml ]; then
-            cp android-native/strings.xml android/app/src/main/res/values/strings.xml
-          fi
-
-          find android/app/src/main/res -name "ic_launcher_foreground.xml" -delete
-
-      - name: Patch Gradle dependencies
-        run: |
-          node android-native/patch-gradle.js
-
       - name: Sync Capacitor
         run: npx cap sync android
 
-      - name: Re-apply Un-Zoomed Gold Icon Over Native Folders
+      - name: Apply Nexora native files & Gradle patches
         run: |
           node scripts/prepare-www.js
-          find android/app/src/main/res -name "ic_launcher_foreground.xml" -delete
-
-          # Detect master icon
-          ICON_SRC=""
-          for f in assets/icons/icon-512.png assets/icons/icon512.png assets/icons/icon-192.png assets/icons/icon192.png assets/icons/icon.png; do
-            if [ -f "$f" ]; then
-              ICON_SRC="$f"
-              break
-            fi
-          done
-
-          if [ -n "$ICON_SRC" ]; then
-            echo "Applying Master Gold Emblem: $ICON_SRC"
-            for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-              mkdir -p android/app/src/main/res/mipmap-$d
-              cp -f "$ICON_SRC" android/app/src/main/res/mipmap-$d/ic_launcher.png
-              cp -f "$ICON_SRC" android/app/src/main/res/mipmap-$d/ic_launcher_round.png
-              cp -f "$ICON_SRC" android/app/src/main/res/mipmap-$d/ic_launcher_foreground.png
-            done
-          fi
-
+          node android-native/patch-gradle.js
           test -f android/app/src/main/res/drawable/ff_icon_fg.xml
-          echo "Nexora Gold Launcher resources verified."
 
       - name: Build Debug APK
         working-directory: Focusflow/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

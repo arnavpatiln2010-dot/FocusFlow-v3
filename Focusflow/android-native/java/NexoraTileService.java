@@ -15,6 +15,9 @@ public class NexoraTileService extends TileService {
         boolean shieldActive = getSharedPreferences(NexoraNativePlugin.SHIELD_PREFS, MODE_PRIVATE).getBoolean("active", false);
         tile.setState(shieldActive ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.setLabel("Nexora");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            tile.setSubtitle(shieldActive ? "Shield Active" : "Tap to Focus");
+        }
         tile.updateTile();
     }
 

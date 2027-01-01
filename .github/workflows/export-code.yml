@@ -1,0 +1,50 @@
+name: Export Code Only
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bundle source code into readable TXT files
+        shell: python
+        run: |
+          import os
+          exts = {'.html', '.css', '.js', '.json', '.java', '.xml', '.yml', '.yaml', '.gradle', '.md', '.txt', '.properties'}
+          skip = {'assets', 'node_modules', 'www', '.git', 'build', 'dist', 'out'}
+          b2_names = {'app.js', 'navigation.js', 'storage.js', 'themes.js', 'nativeBridge.js', 'sync.js', 'notification.js', 'firebaseconfig.js', 'analytics.js'}
+          b3_names = {'study.js', 'fitness.js', 'stylestudio.js', 'timetable.js', 'habits.js', 'settings.js'}
+          os.makedirs('out', exist_ok=True)
+          buckets = {
+              '01-core-build.txt': [],
+              '02-themes-core-js.txt': [],
+              '03-features-js.txt': [],
+              '04-android-native.txt': []
+          }
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = sorted([d for d in dirs if d not in skip])
+              for f in sorted(files):
+                  if os.path.splitext(f)[1].lower() not in exts:
+                      continue
+                  p = os.path.join(root, f)
+                  rel = os.path.relpath(p, '.').replace('\\', '/')
+                  if 'android-native/' in rel:
+                      key = '04-android-native.txt'
+                  elif f in b2_names and ('/js/' in rel or rel.startswith('js/')):
+                      key = '02-themes-core-js.txt'
+                  elif f in b3_names and ('/js/' in rel or rel.startswith('js/')):
+                      key = '03-features-js.txt'
+                  else:
+                      key = '01-core-build.txt'
+                  with open(p, 'r', encoding='utf-8', errors='replace') as fh:
+                      content = fh.read()
+                  buckets[key].append(f'===== FILE: {rel} =====\n{content}\n===== END FILE: {rel} =====\n')
+          for name, chunks in buckets.items():
+              with open(os.path.join('out', name), 'w', encoding='utf-8') as out:
+                  out.write('\n'.join(chunks))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexora-code-bundles
+          path: out/*.txt

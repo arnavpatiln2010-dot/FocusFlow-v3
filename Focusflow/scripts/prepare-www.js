@@ -13,47 +13,161 @@ function copyRecursive(src, dest) {
       copyRecursive(path.join(src, entry), path.join(dest, entry));
     }
   } else {
+    if (path.resolve(src) === path.resolve(dest)) return;
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
   }
 }
 
-// 1. Clean and prepare www folder
-fs.rmSync(www, { recursive: true, force: true });
-fs.mkdirSync(www, { recursive: true });
-
-['index.html', 'manifest.json', 'sw.js'].forEach((f) => {
-  const p = path.join(root, f);
-  if (fs.existsSync(p)) fs.copyFileSync(p, path.join(www, f));
-});
-['css', 'js', 'assets'].forEach((d) => copyRecursive(path.join(root, d), path.join(www, d)));
-
-// 2. Normalize JS filenames inside www/js/
-const wwwJs = path.join(www, 'js');
-if (fs.existsSync(wwwJs)) {
-  const caseMap = {
-    'firebaseconfig.js': 'firebaseConfig.js',
-    'stylestudio.js': 'styleStudio.js',
-    'Sync.js': 'sync.js',
-    'notification.js': 'notifications.js'
-  };
-  for (const file of fs.readdirSync(wwwJs)) {
-    const target = caseMap[file] || caseMap[file.toLowerCase()];
-    if (target && file !== target && !fs.existsSync(path.join(wwwJs, target))) {
-      fs.copyFileSync(path.join(wwwJs, file), path.join(wwwJs, target));
-    }
+function walkFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, out);
+    else out.push(full);
   }
+  return out;
 }
 
-// 3. Auto-detect master Gold Emblem (supports hyphenated and non-hyphenated)
-const possibleIconNames = [
-  'icon512.png', 'icon-512.png', 'icon192.png', 'icon-192.png',
-  'icon512.jpg', 'icon-512.jpg', 'icon.png', 'logo.png'
-];
+function buildThemeManifest() {
+  const THEME_MATCHERS = [
+    { id: 'none', keys: ['palette-pure', 'palette_pure', 'palettepure', 'obsidian-monolith', 'obsidian_monolith', 'obsidianmonolith', 'none', 'default'] },
+    { id: 'f1-pitwall', keys: ['f1-pitwall', 'f1_pitwall', 'f1pitwall', 'apex-pit-wall', 'apexpitwall', 'pitwall', 'f1'] },
+    { id: 'porsche-gt', keys: ['porsche-gt', 'porsche_gt', 'porschegt', 'porsche'] },
+    { id: 'f22-stealth', keys: ['f22-stealth', 'f22_stealth', 'f22stealth', 'f-22', 'f22', 'raptor'] },
+    { id: 'mission-control', keys: ['mission-control', 'mission_control', 'missioncontrol', 'orbital', 'mission'] },
+    { id: 'spider-man', keys: ['spider-man', 'spider_man', 'spiderman', 'spider'] },
+    { id: 'crimson-alloy', keys: ['crimson-alloy', 'crimson_alloy', 'crimsonalloy', 'stark-alloy', 'starkalloy', 'stark', 'mark85', 'ironman'] },
+    { id: 'crimson-tactical', keys: ['crimson-tactical', 'crimson_tactical', 'crimsontactical', 'deadpool', 'tactical'] },
+    { id: 'noir-kevlar', keys: ['noir-kevlar', 'noir_kevlar', 'noirkevlar', 'waynetech', 'batman', 'kevlar', 'noir'] },
+    { id: 'velvet-coin', keys: ['velvet-coin', 'velvet_coin', 'velvetcoin', 'continental', 'johnwick', 'velvet', 'coin'] },
+    { id: 'liquid-obsidian', keys: ['liquid-obsidian', 'liquid_obsidian', 'liquidobsidian', 'symbiote', 'venom', 'liquid'] },
+    { id: 'swiss-horology', keys: ['swiss-horology', 'swiss_horology', 'swisshorology', 'horology', 'swiss', 'tourbillon'] },
+    { id: 'rangefinder-brass', keys: ['rangefinder-brass', 'rangefinder_brass', 'rangefinderbrass', 'rangefinder', 'leica', 'brass'] },
+    { id: 'nixie-lab', keys: ['nixie-lab', 'nixie_lab', 'nixielab', 'nixie'] },
+    { id: 'titanium-studio', keys: ['titanium-studio', 'titanium_studio', 'titaniumstudio', 'titanium', 'dieter'] },
+    { id: 'event-horizon', keys: ['event-horizon', 'event_horizon', 'eventhorizon', 'gargantua', 'interstellar', 'horizon'] },
+    { id: 'damascus-forge', keys: ['damascus-forge', 'damascus_forge', 'damascusforge', 'damascus', 'beskar', 'forge'] },
+    { id: 'obsidian-iron', keys: ['obsidian-iron', 'obsidian_iron', 'obsidianiron', 'ironworks'] },
+    { id: 'amber-dune', keys: ['amber-dune', 'amber_dune', 'amberdune', 'arrakis', 'dune', 'amber'] },
+    { id: 'kyoto-bamboo', keys: ['kyoto-bamboo', 'kyoto_bamboo', 'kyotobamboo', 'kyoto', 'bamboo'] },
+    { id: 'abyssal-monarch', keys: ['abyssal-monarch', 'abyssal_monarch', 'abyssalmonarch', 'monarch', 'abyssal', 'solo'] }
+  ];
 
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const assetsDir = path.join(root, 'assets');
+  const allFiles = walkFiles(assetsDir);
+  const manifest = {};
+  THEME_MATCHERS.forEach((m) => {
+    manifest[m.id] = { briefings: [], wallpapers: [], zen: [], textures: [], videos: [], launchVideos: [] };
+  });
+
+  const imgRe = /\.(png|jpe?g|webp)$/i;
+  const vidRe = /\.(mp4|webm|m4v)$/i;
+
+  for (const abs of allFiles) {
+    const relFromRoot = path.relative(root, abs).replace(/\\/g, '/');
+    const relLower = relFromRoot.toLowerCase();
+    if (!relLower.startsWith('assets/themes/') && !/briefing/i.test(relLower)) continue;
+
+    let matchedId = null;
+    const parts = relLower.split('/');
+    if (parts[0] === 'assets' && parts[1] === 'themes' && parts[2]) {
+      const exact = THEME_MATCHERS.find((m) => m.id === parts[2]);
+      if (exact) matchedId = exact.id;
+    }
+
+    if (!matchedId) {
+      const cleanPath = norm(relLower);
+      let bestLen = 0;
+      for (const m of THEME_MATCHERS) {
+        for (const k of m.keys) {
+          const nk = norm(k);
+          if (nk.length > bestLen && cleanPath.includes(nk)) {
+            bestLen = nk.length;
+            matchedId = m.id;
+          }
+        }
+      }
+    }
+
+    if (!matchedId) continue;
+    const webUrl = `./${relFromRoot}`;
+    const baseName = path.basename(relLower);
+
+    if (imgRe.test(baseName)) {
+      if (baseName.includes('briefing')) {
+        manifest[matchedId].briefings.push(webUrl);
+      } else if (baseName.includes('wallpaper') || baseName.includes('bg')) {
+        manifest[matchedId].wallpapers.push(webUrl);
+      } else if (baseName.includes('zen')) {
+        manifest[matchedId].zen.push(webUrl);
+      } else if (baseName.includes('texture')) {
+        manifest[matchedId].textures.push(webUrl);
+      }
+    } else if (vidRe.test(baseName)) {
+      if (baseName.includes('launch')) {
+        manifest[matchedId].launchVideos.push(webUrl);
+      } else {
+        manifest[matchedId].videos.push(webUrl);
+      }
+    }
+  }
+
+  Object.values(manifest).forEach((entry) => {
+    entry.briefings.sort((a, b) => (a.toLowerCase().endsWith('.png') ? -1 : 1) - (b.toLowerCase().endsWith('.png') ? -1 : 1));
+    entry.wallpapers.sort((a, b) => (a.toLowerCase().includes('wallpaper') ? -1 : 1) - (b.toLowerCase().includes('wallpaper') ? -1 : 1));
+    entry.videos.sort((a, b) => (a.toLowerCase().includes('loop') ? -1 : 1) - (b.toLowerCase().includes('loop') ? -1 : 1));
+    entry.launchVideos.sort((a, b) => (a.toLowerCase().includes('launch.mp4') ? -1 : 1) - (b.toLowerCase().includes('launch.mp4') ? -1 : 1));
+  });
+
+  const mappedCount = Object.values(manifest).filter((e) => e.briefings.length || e.wallpapers.length || e.zen.length || e.videos.length).length;
+  const outPath = path.join(www, 'js', 'theme-manifest.js');
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(
+    outPath,
+    `/* Auto-generated by prepare-www.js */\nwindow.NX_THEME_ASSETS = ${JSON.stringify(manifest, null, 2)};\n`,
+    'utf8'
+  );
+  console.log(`[Nexora Prepare] Generated www/js/theme-manifest.js (${mappedCount}/${THEME_MATCHERS.length} themes mapped)`);
+}
+
+console.log('[Nexora Prepare] Rebuilding www/ directory...');
+
+if (fs.existsSync(www)) {
+  fs.rmSync(www, { recursive: true, force: true });
+}
+fs.mkdirSync(www, { recursive: true });
+
+// 1. Copy root web files
+['index.html', 'manifest.json', 'sw.js'].forEach((file) => {
+  const src = path.join(root, file);
+  if (fs.existsSync(src)) {
+    fs.copyFileSync(src, path.join(www, file));
+    console.log(`[Copied] ${file}`);
+  }
+});
+
+// 2. Mirror css/, js/, and all assets/ subfolders cleanly
+['css', 'js', 'assets'].forEach((dir) => {
+  const srcDir = path.join(root, dir);
+  const destDir = path.join(www, dir);
+  if (fs.existsSync(srcDir)) {
+    copyRecursive(srcDir, destDir);
+    console.log(`[Mirrored] ${dir}/ -> www/${dir}/`);
+  }
+});
+
+// 2b. Scan assets/ for *_Briefing.png, wallpapers & background videos
+buildThemeManifest();
+
+// 3. Auto-detect master icon safely (fixes self-copy error)
+const iconCandidates = [
+  'icon-512.png', 'icon512.png', 'icon-192.png', 'icon192.png', 'logo.png', 'icon.png'
+];
 let masterIcon = null;
 const iconsDir = path.join(root, 'assets', 'icons');
-for (const name of possibleIconNames) {
+for (const name of iconCandidates) {
   const candidate = path.join(iconsDir, name);
   if (fs.existsSync(candidate)) {
     masterIcon = candidate;
@@ -62,112 +176,104 @@ for (const name of possibleIconNames) {
 }
 
 if (masterIcon) {
-  console.log(`[Icon Detector] Using master gold icon: ${masterIcon}`);
-  fs.copyFileSync(masterIcon, path.join(iconsDir, 'icon-512.png'));
-  fs.copyFileSync(masterIcon, path.join(iconsDir, 'icon-192.png'));
-  fs.copyFileSync(masterIcon, path.join(iconsDir, 'icon512.png'));
-  fs.copyFileSync(masterIcon, path.join(iconsDir, 'icon192.png'));
-
   const wwwIconsDir = path.join(www, 'assets', 'icons');
-  if (fs.existsSync(wwwIconsDir)) {
-    fs.copyFileSync(masterIcon, path.join(wwwIconsDir, 'icon-512.png'));
-    fs.copyFileSync(masterIcon, path.join(wwwIconsDir, 'icon-192.png'));
-    fs.copyFileSync(masterIcon, path.join(wwwIconsDir, 'icon512.png'));
-    fs.copyFileSync(masterIcon, path.join(wwwIconsDir, 'icon192.png'));
+  fs.mkdirSync(wwwIconsDir, { recursive: true });
+  for (const target of ['icon-512.png', 'icon-192.png', 'icon512.png', 'icon192.png']) {
+    const dest = path.join(wwwIconsDir, target);
+    if (path.resolve(masterIcon) !== path.resolve(dest)) {
+      fs.copyFileSync(masterIcon, dest);
+    }
   }
+  console.log(`[Icon Synced] ${path.basename(masterIcon)} -> www/assets/icons/`);
 }
 
-// 4. Configure Android native directories and generate 16% Inset for Adaptive Icons
+// 4. Synchronize Android Native project when present
 const androidMain = path.join(root, 'android', 'app', 'src', 'main');
 if (fs.existsSync(androidMain)) {
-  // Purge duplicate raw vector XML files
-  const xmlLocations = [
-    path.join(androidMain, 'res', 'drawable', 'ic_launcher_foreground.xml'),
-    path.join(androidMain, 'res', 'drawable-v24', 'ic_launcher_foreground.xml')
-  ];
-  xmlLocations.forEach((f) => {
-    if (fs.existsSync(f)) fs.rmSync(f, { force: true });
-  });
-
-  // Set background to Champagne Gold (#C5A57E)
-  const valuesDir = path.join(androidMain, 'res', 'values');
-  if (fs.existsSync(valuesDir)) {
-    const bgFile = path.join(valuesDir, 'ic_launcher_background.xml');
-    fs.writeFileSync(bgFile, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#C5A57E</color>\n</resources>', 'utf8');
-
-    const colorsFile = path.join(valuesDir, 'colors.xml');
-    if (fs.existsSync(colorsFile)) {
-      let colors = fs.readFileSync(colorsFile, 'utf8');
-      colors = colors.replace(/<color name="ic_launcher_background">[^<]+<\/color>/, '<color name="ic_launcher_background">#C5A57E</color>');
-      fs.writeFileSync(colorsFile, colors, 'utf8');
-    }
-  }
-
-  // Create an Inset Drawable (16% padding): Prevents Android Launcher from zooming/cropping outer icons
-  const drawableDir = path.join(androidMain, 'res', 'drawable');
-  if (fs.existsSync(drawableDir)) {
-    const insetXml = '<?xml version="1.0" encoding="utf-8"?>\n<inset xmlns:android="http://schemas.android.com/apk/res/android"\n    android:drawable="@mipmap/ic_launcher_foreground"\n    android:inset="16%" />\n';
-    fs.writeFileSync(path.join(drawableDir, 'ic_launcher_foreground_inset.xml'), insetXml, 'utf8');
-  }
-
-  // Update Adaptive Icon XML to use the un-zoomed inset drawable
-  const anyDpiDir = path.join(androidMain, 'res', 'mipmap-anydpi-v26');
-  if (fs.existsSync(anyDpiDir)) {
-    const adaptiveXml = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@color/ic_launcher_background"/>\n    <foreground android:drawable="@drawable/ic_launcher_foreground_inset"/>\n</adaptive-icon>\n';
-    fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
-    fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
-  }
-
-  // Copy PNG to all mipmap resolution buckets
-  if (masterIcon) {
-    const mipmapDirs = ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi'];
-    mipmapDirs.forEach((dirName) => {
-      const targetDir = path.join(androidMain, 'res', dirName);
-      if (fs.existsSync(targetDir)) {
-        fs.copyFileSync(masterIcon, path.join(targetDir, 'ic_launcher.png'));
-        fs.copyFileSync(masterIcon, path.join(targetDir, 'ic_launcher_round.png'));
-        fs.copyFileSync(masterIcon, path.join(targetDir, 'ic_launcher_foreground.png'));
-      }
-    });
-
-    if (fs.existsSync(drawableDir)) {
-      fs.copyFileSync(masterIcon, path.join(drawableDir, 'ic_launcher_foreground.png'));
-    }
-  }
-
   const oldFocusFlowJava = path.join(androidMain, 'java', 'com', 'focusflow');
   if (fs.existsSync(oldFocusFlowJava)) {
     fs.rmSync(oldFocusFlowJava, { recursive: true, force: true });
   }
 
-  copyRecursive(path.join(root, 'android-native', 'java'), path.join(androidMain, 'java', 'com', 'nexora', 'app'));
-  copyRecursive(path.join(root, 'android-native', 'res'), path.join(androidMain, 'res'));
+  const nativeJavaDest = path.join(androidMain, 'java', 'com', 'nexora', 'app');
+  const nativeResDest = path.join(androidMain, 'res');
+  const nativeValuesDest = path.join(nativeResDest, 'values');
+
+  fs.mkdirSync(nativeJavaDest, { recursive: true });
+  fs.mkdirSync(nativeValuesDest, { recursive: true });
+
+  copyRecursive(path.join(root, 'android-native', 'java'), nativeJavaDest);
+  copyRecursive(path.join(root, 'android-native', 'res'), nativeResDest);
 
   const manifestSrc = path.join(root, 'android-native', 'AndroidManifest.xml');
   if (fs.existsSync(manifestSrc)) {
     fs.copyFileSync(manifestSrc, path.join(androidMain, 'AndroidManifest.xml'));
   }
 
-  if (fs.existsSync(valuesDir)) {
-    const stringsFile = path.join(valuesDir, 'strings.xml');
-    let content = fs.existsSync(stringsFile)
-      ? fs.readFileSync(stringsFile, 'utf8')
-      : '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="app_name">Nexora</string>\n    <string name="title_activity_main">Nexora</string>\n    <string name="package_name">com.nexora.app</string>\n    <string name="custom_url_scheme">com.nexora.app</string>\n</resources>';
-
-    const requiredStrings = {
-      shortcut_add_task: 'New Task',
-      shortcut_start_focus: 'Start Focus',
-      shortcut_log_workout: 'Log Workout',
-      shortcut_open_style: 'AI StyleStudio'
-    };
-
-    for (const [key, val] of Object.entries(requiredStrings)) {
-      if (!content.includes(`name="${key}"`)) {
-        content = content.replace('</resources>', `    <string name="${key}">${val}</string>\n</resources>`);
-      }
-    }
-    fs.writeFileSync(stringsFile, content, 'utf8');
+  const stringsSrc = path.join(root, 'android-native', 'strings.xml');
+  if (fs.existsSync(stringsSrc)) {
+    fs.copyFileSync(stringsSrc, path.join(nativeValuesDest, 'strings.xml'));
   }
+
+  [
+    path.join(nativeResDest, 'drawable', 'ic_launcher_foreground.xml'),
+    path.join(nativeResDest, 'drawable-v24', 'ic_launcher_foreground.xml')
+  ].forEach((f) => {
+    if (fs.existsSync(f)) fs.rmSync(f, { force: true });
+  });
+
+  fs.writeFileSync(
+    path.join(nativeValuesDest, 'ic_launcher_background.xml'),
+    '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#08090C</color>\n</resources>\n',
+    'utf8'
+  );
+
+  const drawableDir = path.join(nativeResDest, 'drawable');
+  fs.mkdirSync(drawableDir, { recursive: true });
+
+  if (masterIcon) {
+    fs.writeFileSync(
+      path.join(drawableDir, 'ic_launcher_foreground_inset.xml'),
+      '<?xml version="1.0" encoding="utf-8"?>\n<inset xmlns:android="http://schemas.android.com/apk/res/android"\n    android:drawable="@mipmap/ic_launcher_foreground"\n    android:inset="16%" />\n',
+      'utf8'
+    );
+  } else {
+    fs.writeFileSync(
+      path.join(drawableDir, 'ic_launcher_foreground_inset.xml'),
+      '<?xml version="1.0" encoding="utf-8"?>\n<inset xmlns:android="http://schemas.android.com/apk/res/android"\n    android:drawable="@drawable/ff_icon_fg"\n    android:inset="8%" />\n',
+      'utf8'
+    );
+  }
+
+  const anyDpiDir = path.join(nativeResDest, 'mipmap-anydpi-v26');
+  fs.mkdirSync(anyDpiDir, { recursive: true });
+  const adaptiveXml =
+    '<?xml version="1.0" encoding="utf-8"?>\n' +
+    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n' +
+    '    <background android:drawable="@color/ic_launcher_background" />\n' +
+    '    <foreground android:drawable="@drawable/ic_launcher_foreground_inset" />\n' +
+    '</adaptive-icon>\n';
+  fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml, 'utf8');
+  fs.writeFileSync(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml, 'utf8');
+
+  if (masterIcon) {
+    const mipmapDirs = [
+      'mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi'
+    ];
+    mipmapDirs.forEach((dirName) => {
+      const targetDir = path.join(nativeResDest, dirName);
+      fs.mkdirSync(targetDir, { recursive: true });
+      ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'].forEach((name) => {
+        const dest = path.join(targetDir, name);
+        if (path.resolve(masterIcon) !== path.resolve(dest)) {
+          fs.copyFileSync(masterIcon, dest);
+        }
+      });
+    });
+    console.log('[Nexora Prepare] Master icon applied across all 5 mipmap densities.');
+  }
+
+  console.log('[Nexora Prepare] Android native Java, res, strings.xml & Manifest synced.');
 }
 
-console.log('Nexora www assets and un-zoomed 16% inset icon prepared.');
+console.log('[Nexora Prepare] Done.');
