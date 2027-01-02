@@ -3,17 +3,36 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
+
     <application
         android:allowBackup="true"
+        android:hardwareAccelerated="true"
+        android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -35,6 +54,15 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <service
+            android:name=".NexoraJarvisService"
+            android:foregroundServiceType="microphone|specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="J.A.R.V.I.S. Study Companion and Edge-Glow Overlay" />
+        </service>
 
         <service
             android:name=".NexoraBlockerService"
@@ -87,6 +115,8 @@
             <intent-filter>
                 <action android:name="com.nexora.app.FIRE_REMINDER" />
                 <action android:name="com.nexora.app.MARK_DONE" />
+                <action android:name="com.nexora.app.STUDY_PAUSE" />
+                <action android:name="com.nexora.app.STUDY_FINISH" />
             </intent-filter>
         </receiver>
 
@@ -98,43 +128,43 @@
             </intent-filter>
         </receiver>
 
-        <receiver android:name=".NexoraWidgetProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetProvider" android:label="Nexora • Hub" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_1_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetScoreProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetScoreProvider" android:label="Nexora • Daily Score" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_2_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetStudyProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetStudyProvider" android:label="Nexora • Study Dial" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_3_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetNextTaskProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetNextTaskProvider" android:label="Nexora • Next Task" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_4_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetTasksProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetTasksProvider" android:label="Nexora • Top Tasks" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_5_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetHabitsProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetHabitsProvider" android:label="Nexora • Habit Rhythm" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_6_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetScreenProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetScreenProvider" android:label="Nexora • Screen Time" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_7_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetFitnessProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetFitnessProvider" android:label="Nexora • Fitness" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_8_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetGaugeProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetGaugeProvider" android:label="Nexora • 7d Momentum" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_9_info" />
         </receiver>
-        <receiver android:name=".NexoraWidgetDockProvider" android:exported="true">
+        <receiver android:name=".NexoraWidgetDockProvider" android:label="Nexora • Quick Dock" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_10_info" />
         </receiver>

@@ -1,11 +1,17 @@
 package com.nexora.app;
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.widget.Toast;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -16,6 +22,28 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NexoraNativePlugin.class);
         super.onCreate(savedInstanceState);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+                @Override
+                public void onPermissionRequest(final PermissionRequest request) {
+                    runOnUiThread(() -> {
+                        if (request == null) return;
+                        boolean micOk = ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+                        boolean camOk = ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+                        java.util.List<String> granted = new java.util.ArrayList<>();
+                        for (String res : request.getResources()) {
+                            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res) && micOk) granted.add(res);
+                            else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res) && camOk) granted.add(res);
+                        }
+                        if (!granted.isEmpty()) {
+                            request.grant(granted.toArray(new String[0]));
+                        } else {
+                            super.onPermissionRequest(request);
+                        }
+                    });
+                }
+            });
+        }
         handleIntentExtras(getIntent(), true);
     }
 

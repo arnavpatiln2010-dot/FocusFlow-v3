@@ -92,6 +92,14 @@ public class NexoraBlockerService extends Service {
         SharedPreferences sp = getSharedPreferences(NexoraNativePlugin.SHIELD_PREFS, MODE_PRIVATE);
         if (!sp.getBoolean("active", false)) return;
 
+        long endTs = sp.getLong("sessionEndTimestamp", 0L);
+        if (endTs > 0L && System.currentTimeMillis() > endTs) {
+            sp.edit().putBoolean("active", false).putLong("sessionEndTimestamp", 0L).apply();
+            removeOverlay();
+            stopSelf();
+            return;
+        }
+
         Set<String> blockedTerms = sp.getStringSet("blockedPackages", new HashSet<>());
         if (blockedTerms == null || blockedTerms.isEmpty()) return;
 
@@ -111,6 +119,10 @@ public class NexoraBlockerService extends Service {
 
         if (topPkg == null || topPkg.equals(getPackageName())) {
             removeOverlay();
+            return;
+        }
+        String lowTop = topPkg.toLowerCase(Locale.ROOT);
+        if (lowTop.equals("com.android.settings") || lowTop.equals("com.android.systemui") || lowTop.contains("dialer") || lowTop.equals("com.android.phone") || lowTop.contains("emergency")) {
             return;
         }
 
